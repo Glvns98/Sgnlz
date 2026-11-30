@@ -30,6 +30,7 @@ risk:
   min_stake: 1.0
   max_stake: 250.0
   enforce_portfolio_caps: false
+  ignore_balance: true  # Pure endless signal bot: never size, value, or halt signals by balance
   max_open_positions: 10000
   max_symbol_exposure: 1
   max_per_group_open: 10000

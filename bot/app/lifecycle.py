@@ -86,6 +86,7 @@ class EngineOrchestrator:
 
         self.client = DerivAPIClient(
             settings.deriv,
+            public_only=self.is_balance_free_signal_mode,
             on_disconnect=self._on_ws_disconnect,
             on_reconnect=self._on_ws_reconnect,
             on_malformed_message=self._on_malformed_msg,
@@ -104,6 +105,12 @@ class EngineOrchestrator:
         self._stop_event = asyncio.Event()
         self._poll_task: asyncio.Task[None] | None = None
         self._last_symbol_refresh: float = 0.0
+        self._signals_published: int = 0
+        self._poll_sweeps: int = 0
+
+    @property
+    def is_balance_free_signal_mode(self) -> bool:
+        return self.settings.risk.ignore_balance and self.settings.mode != OperatingMode.LIVE_TRADING
 
     def _ensure_analyzer(self, profile: SymbolProfile) -> MultiTimeframeAnalyzer:
         if profile.symbol not in self.analyzers:
@@ -139,25 +146,28 @@ class EngineOrchestrator:
         if self.open_positions:
             logger.info("Restored %d open positions from SQLite", len(self.open_positions))
 
-        # 2. Connect to Deriv API & reconcile account state
+        # 2. Connect to Deriv API & reconcile account state (unless balance-free signal mode)
         try:
             await self.client.connect()
-            await self.client.authorize()
-            await self.account.refresh_balance()
-            await self.account.refresh_portfolio()
-            await self.account.subscribe_balance()
-            reconcile = self.account.reconcile_positions(self.open_positions)
-            if reconcile.missing_on_broker_ids or reconcile.untracked_broker_contract_ids:
-                logger.warning("Reconciliation discrepancy: %s", reconcile)
-                self.storage.record_system_event(
-                    AlertPriority.WARNING,
-                    "account_reconcile",
-                    "Position reconciliation notice",
-                    {
-                        "missing": reconcile.missing_on_broker_ids,
-                        "untracked": reconcile.untracked_broker_contract_ids,
-                    },
-                )
+            if self.is_balance_free_signal_mode:
+                logger.info("Running in balance-free endless signal mode (public market data, no account valuation)")
+            else:
+                await self.client.authorize()
+                await self.account.refresh_balance()
+                await self.account.refresh_portfolio()
+                await self.account.subscribe_balance()
+                reconcile = self.account.reconcile_positions(self.open_positions)
+                if reconcile.missing_on_broker_ids or reconcile.untracked_broker_contract_ids:
+                    logger.warning("Reconciliation discrepancy: %s", reconcile)
+                    self.storage.record_system_event(
+                        AlertPriority.WARNING,
+                        "account_reconcile",
+                        "Position reconciliation notice",
+                        {
+                            "missing": reconcile.missing_on_broker_ids,
+                            "untracked": reconcile.untracked_broker_contract_ids,
+                        },
+                    )
         except Exception as exc:
             logger.error("Deriv connection failed cleanly during startup: %s", exc)
             self.storage.record_system_event(
@@ -255,6 +265,7 @@ class EngineOrchestrator:
             )
             if receipt.accepted and receipt.position is not None:
                 self.open_positions.append(receipt.position)
+                self._signals_published += 1
                 self.storage.record_signal(sig, executed=True)
                 await self._publish_position_opened(receipt.position, sig, latest_st, profile)
             elif (
@@ -266,6 +277,13 @@ class EngineOrchestrator:
                 )
             ):
                 await self._publish_analysis_signal(sig, latest_st, profile, receipt.reason)
+            elif receipt.reason not in ("duplicate_idempotency_key_blocked", "analysis_only_mode_no_execution"):
+                logger.warning(
+                    "Signal not opened for %s (%s): %s",
+                    sig.symbol,
+                    sig.signal_type.value,
+                    receipt.reason,
+                )
 
         self.latest_action = "MONITORING"
         self.latest_reason = f"hydrated_{len(self.market_states)}_symbols"
@@ -397,6 +415,7 @@ class EngineOrchestrator:
             )
             if receipt.accepted and receipt.position is not None:
                 self.open_positions.append(receipt.position)
+                self._signals_published += 1
                 self.storage.record_signal(signal, executed=True)
                 self.latest_action = "OPEN_POSITION"
                 self.latest_reason = receipt.reason
@@ -410,6 +429,13 @@ class EngineOrchestrator:
                 )
             ):
                 await self._publish_analysis_signal(signal, state, profile, receipt.reason)
+            elif receipt.reason not in ("duplicate_idempotency_key_blocked", "analysis_only_mode_no_execution"):
+                logger.warning(
+                    "Signal not opened for %s (%s): %s",
+                    signal.symbol,
+                    signal.signal_type.value,
+                    receipt.reason,
+                )
 
         if self.show_dashboard:
             self.dashboard.print_snapshot(self._snapshot_dashboard())
@@ -756,9 +782,10 @@ class EngineOrchestrator:
         if pos in self.open_positions:
             self.open_positions.remove(pos)
 
-        self.daily_pnl += closed.pnl
-        self.account.balance += closed.pnl
-        self.consecutive_losses = 0 if closed.pnl >= 0 else self.consecutive_losses + 1
+        if not self.is_balance_free_signal_mode:
+            self.daily_pnl += closed.pnl
+            self.account.balance += closed.pnl
+            self.consecutive_losses = 0 if closed.pnl >= 0 else self.consecutive_losses + 1
         self.latest_action = f"CLOSED:{reason.value}"
         self.latest_reason = closed.attribution_summary
 
@@ -777,14 +804,15 @@ class EngineOrchestrator:
             reply_broadcast=True,
         )
 
-        risk_state = self._current_risk_state()
-        if not risk_state.entries_allowed:
-            self.storage.record_risk_event(risk_state, "circuit_breaker", ",".join(risk_state.reasons))
-            await self.notifier.notify(
-                dedupe_key=f"risk:{risk_state.level.value}",
-                priority=AlertPriority.CRITICAL,
-                slack_text=SlackNotifier.format_risk_alert(risk_state, self.settings.risk.max_daily_loss),
-            )
+        if not self.is_balance_free_signal_mode:
+            risk_state = self._current_risk_state()
+            if not risk_state.entries_allowed:
+                self.storage.record_risk_event(risk_state, "circuit_breaker", ",".join(risk_state.reasons))
+                await self.notifier.notify(
+                    dedupe_key=f"risk:{risk_state.level.value}",
+                    priority=AlertPriority.CRITICAL,
+                    slack_text=SlackNotifier.format_risk_alert(risk_state, self.settings.risk.max_daily_loss),
+                )
 
     def _current_risk_state(self) -> RiskState:
         return self.risk_manager.evaluate_risk_state(
@@ -898,56 +926,77 @@ class EngineOrchestrator:
             if not self.client.is_connected:
                 continue
 
-            now_mono = time.monotonic()
-            if (
-                self.settings.deriv.discover_all_symbols
-                and (now_mono - self._last_symbol_refresh) >= self.settings.deriv.symbol_refresh_sec
-            ):
-                try:
-                    refreshed = await discover_active_symbols(self.client, overrides=self.settings.symbols)
-                    if refreshed:
-                        self.settings.symbols = refreshed
-                        self._last_symbol_refresh = now_mono
-                        for prof in refreshed.values():
-                            if prof.enabled:
-                                self._ensure_analyzer(prof)
-                except Exception as exc:
-                    logger.debug("Periodic symbol refresh skipped: %s", exc)
-
-            now_epoch = int(datetime.now(UTC).timestamp())
-            open_syms = {p.symbol for p in self.open_positions}
-            profiles = sorted(
-                self.settings.enabled_symbols(),
-                key=lambda p: (0 if p.symbol in open_syms else 1, 0 if p.exchange_is_open else 1, p.symbol),
-            )
-
-            for profile in profiles:
-                if self._stop_event.is_set():
-                    break
-                if not profile.exchange_is_open and profile.symbol not in open_syms:
-                    continue
-                tf = profile.primary_timeframe
-                last_ep = self.market_data.last_closed_epoch(profile.symbol, tf)
-                ran_closed = False
-                if last_ep is None or (now_epoch // tf) > (last_ep // tf):
+            try:
+                now_mono = time.monotonic()
+                if (
+                    self.settings.deriv.discover_all_symbols
+                    and (now_mono - self._last_symbol_refresh) >= self.settings.deriv.symbol_refresh_sec
+                ):
                     try:
-                        new_candles = await self.market_data.fetch_new_closed_candles(
-                            profile.symbol, tf, count=5
-                        )
-                        for c in new_candles:
-                            await self.on_closed_candle(c)
-                        ran_closed = bool(new_candles)
+                        refreshed = await discover_active_symbols(self.client, overrides=self.settings.symbols)
+                        if refreshed:
+                            self.settings.symbols = refreshed
+                            self._last_symbol_refresh = now_mono
+                            for prof in refreshed.values():
+                                if prof.enabled:
+                                    self._ensure_analyzer(prof)
                     except Exception as exc:
-                        logger.debug("Poll error for %s (%ds): %s", profile.symbol, tf, exc)
-                if profile.symbol in open_syms and not ran_closed:
+                        logger.debug("Periodic symbol refresh skipped: %s", exc)
                     try:
-                        bar = await self.market_data.fetch_latest_price_bar(profile.symbol, tf)
-                        if bar is not None:
-                            for pos in list(self.open_positions):
-                                if pos.symbol == profile.symbol:
-                                    await self._monitor_open_position_intrabar(pos, bar, profile)
+                        pruned = self.storage.prune_market_states(keep_rows=25000)
+                        if pruned > 0:
+                            logger.info("Pruned %d old market_states rows from SQLite", pruned)
                     except Exception as exc:
-                        logger.debug("Intra-bar monitor error for %s (%ds): %s", profile.symbol, tf, exc)
+                        logger.debug("SQLite market_states prune skipped: %s", exc)
+
+                now_epoch = int(datetime.now(UTC).timestamp())
+                open_syms = {p.symbol for p in self.open_positions}
+                profiles = sorted(
+                    self.settings.enabled_symbols(),
+                    key=lambda p: (0 if p.symbol in open_syms else 1, 0 if p.exchange_is_open else 1, p.symbol),
+                )
+
+                for profile in profiles:
+                    if self._stop_event.is_set():
+                        break
+                    if not profile.exchange_is_open and profile.symbol not in open_syms:
+                        continue
+                    tf = profile.primary_timeframe
+                    last_ep = self.market_data.last_closed_epoch(profile.symbol, tf)
+                    ran_closed = False
+                    if last_ep is None or (now_epoch // tf) > (last_ep // tf):
+                        try:
+                            new_candles = await self.market_data.fetch_new_closed_candles(
+                                profile.symbol, tf, count=5
+                            )
+                            for c in new_candles:
+                                await self.on_closed_candle(c)
+                            ran_closed = bool(new_candles)
+                        except Exception as exc:
+                            logger.debug("Poll error for %s (%ds): %s", profile.symbol, tf, exc)
+                    if profile.symbol in open_syms and not ran_closed:
+                        try:
+                            bar = await self.market_data.fetch_latest_price_bar(profile.symbol, tf)
+                            if bar is not None:
+                                for pos in list(self.open_positions):
+                                    if pos.symbol == profile.symbol:
+                                        await self._monitor_open_position_intrabar(pos, bar, profile)
+                        except Exception as exc:
+                            logger.debug("Intra-bar monitor error for %s (%ds): %s", profile.symbol, tf, exc)
+
+                self._poll_sweeps += 1
+                if self._poll_sweeps % 30 == 0:
+                    logger.info(
+                        "Signal engine heartbeat: sweeps=%d open_signals=%d published=%d symbols=%d",
+                        self._poll_sweeps,
+                        len(self.open_positions),
+                        self._signals_published,
+                        len(self.market_states),
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Unexpected error in poll sweep iteration; continuing")
 
     async def shutdown(self) -> None:
         if self._poll_task is not None and not self._poll_task.done():

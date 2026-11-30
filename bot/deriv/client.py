@@ -62,11 +62,13 @@ class DerivAPIClient:
         self,
         settings: DerivSettings,
         *,
+        public_only: bool = False,
         on_disconnect: Callable[[str], Awaitable[None] | None] | None = None,
         on_reconnect: Callable[[], Awaitable[None] | None] | None = None,
         on_malformed_message: Callable[[str], Awaitable[None] | None] | None = None,
     ) -> None:
         self.settings = settings
+        self._public_only = public_only
         self._ws: ClientConnection | None = None
         self._connected: bool = False
         self._authorized: bool = False
@@ -116,8 +118,11 @@ class DerivAPIClient:
         logger.info("Connected to Deriv WebSocket endpoint (%s)", self.settings.endpoint)
 
     async def authorize(self) -> dict[str, Any] | None:
-        if not self.settings.token:
-            logger.info("No DERIV_API_TOKEN configured; operating in public market-data mode")
+        if self._public_only or not self.settings.token:
+            if self._public_only:
+                logger.info("Operating in public market-data mode (no account authorization)")
+            else:
+                logger.info("No DERIV_API_TOKEN configured; operating in public market-data mode")
             self._authorized = False
             return None
         if self.is_v1_options_api:
@@ -195,6 +200,8 @@ class DerivAPIClient:
             resp = await asyncio.wait_for(fut, timeout=timeout)
         finally:
             self._pending.pop(req_id, None)
+            if fut.done() and not fut.cancelled():
+                _ = fut.exception()
 
         if "error" in resp:
             err = resp["error"]
@@ -300,7 +307,7 @@ class DerivAPIClient:
             await asyncio.sleep(delay)
             try:
                 await self._open_socket()
-                if self.settings.token:
+                if self.settings.token and not self._public_only:
                     await self.authorize()
                 # Re-subscribe stored streams
                 old_subs = list(self._sub_payloads)

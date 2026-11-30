@@ -31,6 +31,20 @@ class RiskManager:
         daily_pnl: float,
         consecutive_losses: int,
     ) -> RiskState:
+        if self.settings.ignore_balance:
+            return RiskState(
+                level=RiskLevel.NORMAL,
+                balance=0.0,
+                peak_balance=0.0,
+                daily_pnl=0.0,
+                daily_drawdown_pct=0.0,
+                consecutive_losses=0,
+                open_positions_count=len(open_positions),
+                open_risk_pct=0.0,
+                entries_allowed=True,
+                reasons=(),
+            )
+
         self.peak_balance = max(self.peak_balance, balance)
         daily_dd_pct = max(0.0, -daily_pnl / max(balance - daily_pnl, 1e-9))
         open_risk_amount = sum(p.initial_risk_amount * p.remaining_fraction for p in open_positions)
@@ -85,6 +99,10 @@ class RiskManager:
         risk_state: RiskState,
     ) -> tuple[float, float]:
         """Compute risk-bounded stake and dollar risk (strictly anti-martingale)."""
+        if self.settings.ignore_balance:
+            unit_risk = round(max(self.settings.min_stake, 1.0), 2)
+            return unit_risk, unit_risk
+
         base_risk_pct = self.settings.risk_per_trade * symbol_cfg.risk_multiplier
         if self.settings.enforce_portfolio_caps and risk_state.level == RiskLevel.ELEVATED:
             base_risk_pct *= 0.50
@@ -124,7 +142,7 @@ class RiskManager:
         if signal.signal_type not in (SignalType.NEW_OPPORTUNITY, SignalType.CONTINUATION) or signal.direction is None:
             return RiskApproval(False, 0.0, 0.0, ("signal_not_actionable",))
 
-        if self.settings.enforce_portfolio_caps and not risk_state.entries_allowed:
+        if self.settings.enforce_portfolio_caps and not self.settings.ignore_balance and not risk_state.entries_allowed:
             return RiskApproval(False, 0.0, 0.0, risk_state.reasons or ("entries_blocked_by_risk_state",))
 
         if self.settings.abnormal_volatility_block and market_state.regime == MarketRegime.ABNORMAL_VOLATILITY:
@@ -135,7 +153,7 @@ class RiskManager:
         if len(sym_positions) >= max_sym_exp:
             return RiskApproval(False, 0.0, 0.0, ("max_symbol_exposure_reached",))
 
-        if self.settings.enforce_portfolio_caps:
+        if self.settings.enforce_portfolio_caps and not self.settings.ignore_balance:
             group_positions = [
                 p for p in open_positions if p.metadata.get("submarket") == symbol_cfg.submarket
             ]

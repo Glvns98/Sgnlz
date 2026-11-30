@@ -584,6 +584,23 @@ class SQLiteStorageEngine:
                 ),
             )
 
+    def prune_market_states(self, keep_rows: int = 25000) -> int:
+        """Delete oldest market_states rows beyond keep_rows to prevent unbounded disk growth."""
+        keep = max(1, int(keep_rows))
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM market_states
+                WHERE id < (
+                    SELECT COALESCE(MIN(id), 0) FROM (
+                        SELECT id FROM market_states ORDER BY id DESC LIMIT ?
+                    )
+                )
+                """,
+                (keep,),
+            )
+            return int(cur.rowcount or 0)
+
     def record_risk_event(self, risk_state: RiskState, event_type: str, detail: str) -> None:
         with self._connect() as conn:
             conn.execute(

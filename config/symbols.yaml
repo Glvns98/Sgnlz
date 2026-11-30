@@ -3,7 +3,7 @@ symbols:
     enabled: true
     description: Volatility 10 Index
     slack_channel: C0CJWBD99QD
-    reddit_flair: "📈 #volatility-indices"
+    reddit_flair: '📈 #volatility-indices'
     primary_timeframe: 300
     higher_timeframe: null
     lower_timeframe: null
@@ -16,30 +16,44 @@ symbols:
     max_exposure: 1
     spread_bps: 2.0
     slippage_bps: 1.0
-
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
   R_25:
     enabled: true
     description: Volatility 25 Index
     slack_channel: C0CJWBD99QD
-    reddit_flair: "📈 #volatility-indices"
+    reddit_flair: '📈 #volatility-indices'
     primary_timeframe: 300
     higher_timeframe: null
     lower_timeframe: null
     multiplier: 50
     risk_multiplier: 1.0
     atr_stop_multiple: 1.9
-    trailing_factor: 1.20
+    trailing_factor: 1.2
     min_confidence: 0.58
     cooldown_bars: 0
     max_exposure: 1
     spread_bps: 2.5
     slippage_bps: 1.5
-
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
   R_50:
     enabled: true
     description: Volatility 50 Index
     slack_channel: C0CJWBD99QD
-    reddit_flair: "📈 #volatility-indices"
+    reddit_flair: '📈 #volatility-indices'
     primary_timeframe: 300
     higher_timeframe: null
     lower_timeframe: null
@@ -47,35 +61,49 @@ symbols:
     risk_multiplier: 0.95
     atr_stop_multiple: 2.0
     trailing_factor: 1.25
-    min_confidence: 0.60
+    min_confidence: 0.6
     cooldown_bars: 0
     max_exposure: 1
     spread_bps: 3.0
     slippage_bps: 2.0
-
+    squeeze:
+      bb_length: 28
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.5
+      use_true_range: false
+      lazybear_mult_parity: true
+      tr_handle_na: false
   R_75:
     enabled: true
     description: Volatility 75 Index
     slack_channel: C0CJWBD99QD
-    reddit_flair: "📈 #volatility-indices"
+    reddit_flair: '📈 #volatility-indices'
     primary_timeframe: 300
     higher_timeframe: null
     lower_timeframe: null
     multiplier: 25
-    risk_multiplier: 0.90
+    risk_multiplier: 0.9
     atr_stop_multiple: 2.1
-    trailing_factor: 1.30
-    min_confidence: 0.60
+    trailing_factor: 1.3
+    min_confidence: 0.6
     cooldown_bars: 0
     max_exposure: 1
     spread_bps: 4.0
     slippage_bps: 2.5
-
+    squeeze:
+      bb_length: 12
+      bb_mult: 2.0
+      kc_length: 16
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
   R_100:
     enabled: true
     description: Volatility 100 Index
     slack_channel: C0CJWBD99QD
-    reddit_flair: "📈 #volatility-indices"
+    reddit_flair: '📈 #volatility-indices'
     primary_timeframe: 300
     higher_timeframe: null
     lower_timeframe: null
@@ -88,17 +116,24 @@ symbols:
     max_exposure: 1
     spread_bps: 5.0
     slippage_bps: 3.0
-
+    squeeze:
+      bb_length: 14
+      bb_mult: 2.0
+      kc_length: 18
+      kc_mult: 1.5
+      use_true_range: false
+      lazybear_mult_parity: false
+      tr_handle_na: false
   1HZ100V:
     enabled: false
     description: Volatility 100 (1s) Index
     slack_channel: C0CJWBD99QD
-    reddit_flair: "📈 #volatility-indices"
+    reddit_flair: '📈 #volatility-indices'
     primary_timeframe: 300
     higher_timeframe: null
     lower_timeframe: null
     multiplier: 20
-    risk_multiplier: 0.80
+    risk_multiplier: 0.8
     atr_stop_multiple: 2.2
     trailing_factor: 1.35
     min_confidence: 0.64
@@ -106,39 +141,2410 @@ symbols:
     max_exposure: 1
     spread_bps: 6.0
     slippage_bps: 3.0
-
+    squeeze:
+      bb_length: 26
+      bb_mult: 1.8
+      kc_length: 26
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
   frxEURUSD:
     enabled: false
     description: EUR/USD
     slack_channel: C0CJWBHVAMT
-    reddit_flair: "💱 #forex-majors"
+    reddit_flair: '💱 #forex-majors'
     primary_timeframe: 300
     higher_timeframe: null
     lower_timeframe: null
     multiplier: 100
     risk_multiplier: 1.0
     atr_stop_multiple: 1.8
-    trailing_factor: 1.20
+    trailing_factor: 1.2
     min_confidence: 0.62
     cooldown_bars: 0
     max_exposure: 1
     spread_bps: 1.5
     slippage_bps: 1.0
-
+    squeeze:
+      bb_length: 30
+      bb_mult: 2.0
+      kc_length: 26
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
   frxXAUUSD:
     enabled: false
     description: Gold/USD
     slack_channel: C0CK5BEUT1S
-    reddit_flair: "🥇 #metals"
+    reddit_flair: '🥇 #metals'
     primary_timeframe: 300
     higher_timeframe: null
     lower_timeframe: null
     multiplier: 50
     risk_multiplier: 0.85
     atr_stop_multiple: 2.0
-    trailing_factor: 1.30
+    trailing_factor: 1.3
     min_confidence: 0.64
     cooldown_bars: 0
     max_exposure: 1
     spread_bps: 3.5
     slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_DJI:
+    enabled: false
+    description: Wall Street 30
+    market: indices
+    submarket: americas_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_NDX:
+    enabled: false
+    description: US Tech 100
+    market: indices
+    submarket: americas_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 22
+      bb_mult: 2.0
+      kc_length: 22
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_SPC:
+    enabled: false
+    description: US 500
+    market: indices
+    submarket: americas_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_AS51:
+    enabled: false
+    description: Australia 200
+    market: indices
+    submarket: asia_oceania_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_HSI:
+    enabled: false
+    description: Hong Kong 50
+    market: indices
+    submarket: asia_oceania_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 12
+      bb_mult: 2.0
+      kc_length: 14
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  OTC_N225:
+    enabled: false
+    description: Japan 225
+    market: indices
+    submarket: asia_oceania_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  WLDXAU:
+    enabled: false
+    description: Gold Basket
+    market: synthetic_index
+    submarket: commodity_basket
+    slack_channel: C0CK5BEUT1S
+    reddit_flair: '🥇 #metals'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  BOOM100:
+    enabled: false
+    description: Boom 100 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  BOOM1000:
+    enabled: false
+    description: Boom 1000 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  BOOM150N:
+    enabled: false
+    description: Boom 150 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  BOOM200:
+    enabled: false
+    description: Boom 200 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  BOOM300N:
+    enabled: false
+    description: Boom 300 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 8
+      bb_mult: 2.0
+      kc_length: 8
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  BOOM50:
+    enabled: false
+    description: Boom 50 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 30
+      bb_mult: 2.0
+      kc_length: 26
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  BOOM500:
+    enabled: false
+    description: Boom 500 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  BOOM600:
+    enabled: false
+    description: Boom 600 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 12
+      bb_mult: 1.5
+      kc_length: 12
+      kc_mult: 1.75
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  BOOM900:
+    enabled: false
+    description: Boom 900 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 16
+      bb_mult: 2.0
+      kc_length: 12
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  BOOM99:
+    enabled: false
+    description: Boom 99 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 30
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.75
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  CRASH100:
+    enabled: false
+    description: Crash 100 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 30
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  CRASH1000:
+    enabled: false
+    description: Crash 1000 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  CRASH150N:
+    enabled: false
+    description: Crash 150 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  CRASH200:
+    enabled: false
+    description: Crash 200 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 30
+      bb_mult: 1.8
+      kc_length: 26
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  CRASH300N:
+    enabled: false
+    description: Crash 300 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  CRASH50:
+    enabled: false
+    description: Crash 50 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 30
+      bb_mult: 2.0
+      kc_length: 26
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  CRASH500:
+    enabled: false
+    description: Crash 500 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  CRASH600:
+    enabled: false
+    description: Crash 600 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 22
+      bb_mult: 2.0
+      kc_length: 22
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  CRASH900:
+    enabled: false
+    description: Crash 900 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  CRASH99:
+    enabled: false
+    description: Crash 99 Index
+    market: synthetic_index
+    submarket: crash_index
+    slack_channel: C0CJWBE5E2Z
+    reddit_flair: '💥 #crash-boom'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.2
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.0
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_AEX:
+    enabled: false
+    description: Netherlands 25
+    market: indices
+    submarket: europe_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_FCHI:
+    enabled: false
+    description: France 40
+    market: indices
+    submarket: europe_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 18
+      bb_mult: 2.0
+      kc_length: 18
+      kc_mult: 1.5
+      use_true_range: false
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_FTSE:
+    enabled: false
+    description: UK 100
+    market: indices
+    submarket: europe_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.75
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  OTC_GDAXI:
+    enabled: false
+    description: Germany 40
+    market: indices
+    submarket: europe_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  OTC_SSMI:
+    enabled: false
+    description: Swiss 20
+    market: indices
+    submarket: europe_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 22
+      bb_mult: 2.0
+      kc_length: 18
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  OTC_SX5E:
+    enabled: false
+    description: Euro 50
+    market: indices
+    submarket: europe_OTC
+    slack_channel: C0CK1ERLNNN
+    reddit_flair: '📊 #stock-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 18
+      bb_mult: 2.0
+      kc_length: 18
+      kc_mult: 1.75
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  WLDAUD:
+    enabled: false
+    description: AUD Basket
+    market: synthetic_index
+    submarket: forex_basket
+    slack_channel: C0CJZM5LS4E
+    reddit_flair: '🧺 #fx-baskets'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.0
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  WLDEUR:
+    enabled: false
+    description: EUR Basket
+    market: synthetic_index
+    submarket: forex_basket
+    slack_channel: C0CJZM5LS4E
+    reddit_flair: '🧺 #fx-baskets'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.0
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 30
+      bb_mult: 2.0
+      kc_length: 30
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  WLDGBP:
+    enabled: false
+    description: GBP Basket
+    market: synthetic_index
+    submarket: forex_basket
+    slack_channel: C0CJZM5LS4E
+    reddit_flair: '🧺 #fx-baskets'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.0
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 30
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  WLDUSD:
+    enabled: false
+    description: USD Basket
+    market: synthetic_index
+    submarket: forex_basket
+    slack_channel: C0CJZM5LS4E
+    reddit_flair: '🧺 #fx-baskets'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.0
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 28
+      bb_mult: 2.0
+      kc_length: 30
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  JD10:
+    enabled: false
+    description: Jump 10 Index
+    market: synthetic_index
+    submarket: jump_index
+    slack_channel: C0CK3GTA76V
+    reddit_flair: '🦘 #jump-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 20.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.3
+    trailing_factor: 1.35
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.5
+    slippage_bps: 2.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  JD100:
+    enabled: false
+    description: Jump 100 Index
+    market: synthetic_index
+    submarket: jump_index
+    slack_channel: C0CK3GTA76V
+    reddit_flair: '🦘 #jump-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 20.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.3
+    trailing_factor: 1.35
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.5
+    slippage_bps: 2.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  JD25:
+    enabled: false
+    description: Jump 25 Index
+    market: synthetic_index
+    submarket: jump_index
+    slack_channel: C0CK3GTA76V
+    reddit_flair: '🦘 #jump-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 20.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.3
+    trailing_factor: 1.35
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.5
+    slippage_bps: 2.5
+    squeeze:
+      bb_length: 28
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.75
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  JD50:
+    enabled: false
+    description: Jump 50 Index
+    market: synthetic_index
+    submarket: jump_index
+    slack_channel: C0CK3GTA76V
+    reddit_flair: '🦘 #jump-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 20.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.3
+    trailing_factor: 1.35
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.5
+    slippage_bps: 2.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  JD75:
+    enabled: false
+    description: Jump 75 Index
+    market: synthetic_index
+    submarket: jump_index
+    slack_channel: C0CK3GTA76V
+    reddit_flair: '🦘 #jump-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 20.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.3
+    trailing_factor: 1.35
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 4.5
+    slippage_bps: 2.5
+    squeeze:
+      bb_length: 28
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxAUDJPY:
+    enabled: false
+    description: AUD/JPY
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxAUDUSD:
+    enabled: false
+    description: AUD/USD
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 30
+      bb_mult: 2.0
+      kc_length: 30
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxEURAUD:
+    enabled: false
+    description: EUR/AUD
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxEURCAD:
+    enabled: false
+    description: EUR/CAD
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxEURCHF:
+    enabled: false
+    description: EUR/CHF
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxEURGBP:
+    enabled: false
+    description: EUR/GBP
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 30
+      bb_mult: 2.0
+      kc_length: 26
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxEURJPY:
+    enabled: false
+    description: EUR/JPY
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxGBPAUD:
+    enabled: false
+    description: GBP/AUD
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 30
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxGBPJPY:
+    enabled: false
+    description: GBP/JPY
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 32
+      bb_mult: 2.0
+      kc_length: 32
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxGBPUSD:
+    enabled: false
+    description: GBP/USD
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 24
+      kc_mult: 1.75
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxUSDCAD:
+    enabled: false
+    description: USD/CAD
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 26
+      bb_mult: 2.0
+      kc_length: 28
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxUSDCHF:
+    enabled: false
+    description: USD/CHF
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxUSDJPY:
+    enabled: false
+    description: USD/JPY
+    market: forex
+    submarket: major_pairs
+    slack_channel: C0CJWBHVAMT
+    reddit_flair: '💱 #forex-majors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.8
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 1.5
+    slippage_bps: 1.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxXAGUSD:
+    enabled: false
+    description: Silver/USD
+    market: commodities
+    submarket: metals
+    slack_channel: C0CK5BEUT1S
+    reddit_flair: '🥇 #metals'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxXPDUSD:
+    enabled: false
+    description: Palladium/USD
+    market: commodities
+    submarket: metals
+    slack_channel: C0CK5BEUT1S
+    reddit_flair: '🥇 #metals'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 10
+      bb_mult: 1.8
+      kc_length: 12
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  frxXPTUSD:
+    enabled: false
+    description: Platinum/USD
+    market: commodities
+    submarket: metals
+    slack_channel: C0CK5BEUT1S
+    reddit_flair: '🥇 #metals'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxAUDCAD:
+    enabled: false
+    description: AUD/CAD
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 8
+      bb_mult: 2.0
+      kc_length: 8
+      kc_mult: 1.5
+      use_true_range: false
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxAUDCHF:
+    enabled: false
+    description: AUD/CHF
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxAUDNZD:
+    enabled: false
+    description: AUD/NZD
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 8
+      bb_mult: 2.0
+      kc_length: 8
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxEURNZD:
+    enabled: false
+    description: EUR/NZD
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 32
+      bb_mult: 2.0
+      kc_length: 32
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxGBPCAD:
+    enabled: false
+    description: GBP/CAD
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxGBPCHF:
+    enabled: false
+    description: GBP/CHF
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxGBPNZD:
+    enabled: false
+    description: GBP/NZD
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxNZDJPY:
+    enabled: false
+    description: NZD/JPY
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxNZDUSD:
+    enabled: false
+    description: NZD/USD
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxUSDMXN:
+    enabled: false
+    description: USD/MXN
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  frxUSDPLN:
+    enabled: false
+    description: USD/PLN
+    market: forex
+    submarket: minor_pairs
+    slack_channel: C0CKW1QGPEU
+    reddit_flair: '🌐 #forex-minors'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 100.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  cryBTCUSD:
+    enabled: false
+    description: BTC/USD
+    market: cryptocurrency
+    submarket: non_stable_coin
+    slack_channel: C0CK3GYBY7K
+    reddit_flair: '₿ #crypto-signals'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.1
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 5.0
+    slippage_bps: 2.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  cryETHUSD:
+    enabled: false
+    description: ETH/USD
+    market: cryptocurrency
+    submarket: non_stable_coin
+    slack_channel: C0CK3GYBY7K
+    reddit_flair: '₿ #crypto-signals'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 25.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.1
+    trailing_factor: 1.3
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 5.0
+    slippage_bps: 2.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: false
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  RDBEAR:
+    enabled: false
+    description: Bear Market Index
+    market: synthetic_index
+    submarket: random_daily
+    slack_channel: C0CJWBH79RT
+    reddit_flair: '🔄 #daily-reset'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 22
+      bb_mult: 2.0
+      kc_length: 24
+      kc_mult: 1.25
+      use_true_range: false
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  RDBULL:
+    enabled: false
+    description: Bull Market Index
+    market: synthetic_index
+    submarket: random_daily
+    slack_channel: C0CJWBH79RT
+    reddit_flair: '🔄 #daily-reset'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  1HZ10V:
+    enabled: false
+    description: Volatility 10 (1s) Index
+    market: synthetic_index
+    submarket: random_index
+    slack_channel: C0CJWBD99QD
+    reddit_flair: '📈 #volatility-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  1HZ15V:
+    enabled: false
+    description: Volatility 15 (1s) Index
+    market: synthetic_index
+    submarket: random_index
+    slack_channel: C0CJWBD99QD
+    reddit_flair: '📈 #volatility-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  1HZ25V:
+    enabled: false
+    description: Volatility 25 (1s) Index
+    market: synthetic_index
+    submarket: random_index
+    slack_channel: C0CJWBD99QD
+    reddit_flair: '📈 #volatility-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 8
+      bb_mult: 2.0
+      kc_length: 8
+      kc_mult: 1.5
+      use_true_range: false
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  1HZ30V:
+    enabled: false
+    description: Volatility 30 (1s) Index
+    market: synthetic_index
+    submarket: random_index
+    slack_channel: C0CJWBD99QD
+    reddit_flair: '📈 #volatility-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 14
+      bb_mult: 2.0
+      kc_length: 14
+      kc_mult: 1.75
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  1HZ50V:
+    enabled: false
+    description: Volatility 50 (1s) Index
+    market: synthetic_index
+    submarket: random_index
+    slack_channel: C0CJWBD99QD
+    reddit_flair: '📈 #volatility-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  1HZ75V:
+    enabled: false
+    description: Volatility 75 (1s) Index
+    market: synthetic_index
+    submarket: random_index
+    slack_channel: C0CJWBD99QD
+    reddit_flair: '📈 #volatility-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  1HZ90V:
+    enabled: false
+    description: Volatility 90 (1s) Index
+    market: synthetic_index
+    submarket: random_index
+    slack_channel: C0CJWBD99QD
+    reddit_flair: '📈 #volatility-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 40.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.0
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 12
+      bb_mult: 2.0
+      kc_length: 10
+      kc_mult: 1.25
+      use_true_range: true
+      lazybear_mult_parity: false
+      tr_handle_na: false
+  RB100:
+    enabled: false
+    description: Range Break 100 Index
+    market: synthetic_index
+    submarket: range_index
+    slack_channel: C0CKW1NCZR6
+    reddit_flair: '📦 #range-break'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 30.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.5
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  RB200:
+    enabled: false
+    description: Range Break 200 Index
+    market: synthetic_index
+    submarket: range_index
+    slack_channel: C0CKW1NCZR6
+    reddit_flair: '📦 #range-break'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 30.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 2.0
+    trailing_factor: 1.25
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 3.5
+    slippage_bps: 2.0
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  stpRNG:
+    enabled: false
+    description: Step Index 100
+    market: synthetic_index
+    submarket: step_index
+    slack_channel: C0CJWBERH4M
+    reddit_flair: '🪜 #step-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  stpRNG2:
+    enabled: false
+    description: Step Index 200
+    market: synthetic_index
+    submarket: step_index
+    slack_channel: C0CJWBERH4M
+    reddit_flair: '🪜 #step-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 10
+      bb_mult: 2.0
+      kc_length: 10
+      kc_mult: 1.5
+      use_true_range: false
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  stpRNG3:
+    enabled: false
+    description: Step Index 300
+    market: synthetic_index
+    submarket: step_index
+    slack_channel: C0CJWBERH4M
+    reddit_flair: '🪜 #step-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  stpRNG4:
+    enabled: false
+    description: Step Index 400
+    market: synthetic_index
+    submarket: step_index
+    slack_channel: C0CJWBERH4M
+    reddit_flair: '🪜 #step-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 20
+      bb_mult: 2.0
+      kc_length: 20
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false
+  stpRNG5:
+    enabled: false
+    description: Step Index 500
+    market: synthetic_index
+    submarket: step_index
+    slack_channel: C0CJWBERH4M
+    reddit_flair: '🪜 #step-indices'
+    primary_timeframe: 300
+    higher_timeframe: null
+    lower_timeframe: null
+    multiplier: 50.0
+    risk_multiplier: 1.0
+    atr_stop_multiple: 1.9
+    trailing_factor: 1.2
+    min_confidence: 0.58
+    cooldown_bars: 0
+    max_exposure: 1
+    spread_bps: 2.5
+    slippage_bps: 1.5
+    squeeze:
+      bb_length: 14
+      bb_mult: 2.0
+      kc_length: 14
+      kc_mult: 1.5
+      use_true_range: true
+      lazybear_mult_parity: true
+      tr_handle_na: false

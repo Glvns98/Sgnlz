@@ -75,6 +75,7 @@ class RiskSettings(BaseModel):
     min_stake: float = Field(default=1.0, gt=0.0)
     max_stake: float = Field(default=250.0, gt=0.0)
     enforce_portfolio_caps: bool = False
+    ignore_balance: bool = False
     max_open_positions: int = Field(default=10000, ge=1)
     max_symbol_exposure: int = Field(default=1, ge=1)
     max_per_group_open: int = Field(default=10000, ge=1)
