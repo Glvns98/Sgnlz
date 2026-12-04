@@ -229,28 +229,29 @@ async def test_rich_glvnsorg_card_and_threaded_comments(tmp_path) -> None:
     )
 
     bundle = build_trade_opened_bundle(pos, sig, ms, profile, mgmt_cfg, risk_pct=0.01)
-    assert bundle.title == "🟢 LONG · Volatility 100 Index (R_100) · 🔥 B+ · 78/100"
-    assert "### 🎯 Scalp Execution Plan" in bundle.reddit_markdown
-    assert "### 🪜 Profit & Protection Ladder" in bundle.reddit_markdown
-    assert "### ⚡ 5m Scalp Readout" in bundle.reddit_markdown
-    assert "### 🧭 Timeframes" not in bundle.reddit_markdown
-    assert "| Milestone |" not in bundle.reddit_markdown
-    assert "```" not in bundle.reddit_markdown
-    assert "⭐" in bundle.reddit_markdown
-    assert "[REDACTED]" not in bundle.reddit_markdown
+    assert bundle.title == "🟢 LONG · Volatility 100 Index (R_100) · M5 · 🔥 B+"
+    md = bundle.reddit_markdown
+    assert md.startswith("### 🟢 LONG — Volatility 100 Index (`R_100`)")
+    assert "> **Targets (Est.)**" in md
+    assert "> 🎯 **TP3** · `1,716.50` · `+2.0R` (+3.81%)" in md
+    assert "> **📍 ENTRY · `1,653.50`** · Market" in md
+    assert "> 🛑 **STOP** · `1,622.00` · `-1.0R` (-1.91%)" in md
+    assert md.index("**TP3**") < md.index("**TP2**") < md.index("**TP1**") < md.index("ENTRY") < md.index("**STOP**")
+    assert "**R:R `1:2.0`**" in md
+    assert "**Stage:** **Entry** › BE › Lock › Trail › Exit" in md
+    assert "Est. targets" in md
+    for forbidden_fmt in ("BUY · LONG", "SELL · SHORT", "|---", "|:--", "Scalp Readout", "Why This Setup", "Track Record", "> 💡", "```", "🟥", "▰", "▓", "▒", "█", "▕", "╭"):
+        assert forbidden_fmt not in md
+    assert "[REDACTED]" not in md
+    assert bundle.slack_color == "#00D68F"
     assert bundle.slack_blocks[0]["type"] == "header"
     assert len(bundle.slack_blocks[0]["text"]["text"]) <= 150
-    assert any(
-        "🪜 PROFIT & PROTECTION LADDER" in (blk.get("text") or {}).get("text", "")
-        and "```" not in (blk.get("text") or {}).get("text", "")
-        for blk in bundle.slack_blocks
-    )
-    assert all(
-        "TIMEFRAMES" not in (blk.get("text") or {}).get("text", "")
-        and "```" not in (blk.get("text") or {}).get("text", "")
-        for blk in bundle.slack_blocks
-    )
-    assert len(bundle.slack_blocks) >= 7
+    assert bundle.slack_blocks[0]["text"]["text"].startswith("LONG ·")
+    assert bundle.slack_blocks[1]["type"] == "rich_text"
+    assert [el["type"] for el in bundle.slack_blocks[1]["elements"]] == ["rich_text_section", "rich_text_quote"]
+    assert all(b["type"] not in ("table", "rich_text_preformatted") for b in bundle.slack_blocks)
+    assert "BUY · LONG" not in bundle.slack_text
+    assert len(bundle.slack_blocks) == 3
 
     router = NotificationRouter(
         NotificationSettings(slack_enabled=False, reddit_enabled=False, reddit_outbox_dir=str(tmp_path / "reddit"))
@@ -289,12 +290,16 @@ async def test_rich_glvnsorg_card_and_threaded_comments(tmp_path) -> None:
     )
     mgmt_bundle = build_management_comment_bundle(pos, ev, ms, profile, prev_stop=1653.50)
     assert "📐 TRAILING STOP MOVED" in mgmt_bundle.reddit_markdown
-    assert "> 💡" in mgmt_bundle.reddit_markdown
-    assert "`1,653.50` ➜ `1,672.16`" in mgmt_bundle.reddit_markdown
+    assert "💚 Protected" in mgmt_bundle.reddit_markdown
+    assert "Entry › BE › Lock › **Trail** › Exit" in mgmt_bundle.reddit_markdown
+    assert mgmt_bundle.slack_color == "#10B981"
+    assert "`1,653.50` ➜ **`1,672.16`**" in mgmt_bundle.reddit_markdown
     assert "1h 00m" in mgmt_bundle.reddit_markdown
-    assert "🎯 **Next:**" in mgmt_bundle.reddit_markdown
-    assert "| 📍" not in mgmt_bundle.reddit_markdown
-    assert len(mgmt_bundle.slack_blocks) >= 4
+    for forbidden_fmt in ("|---", "|:--", "BUY · LONG", "▰", "▓", "▕", "> 💡"):
+        assert forbidden_fmt not in mgmt_bundle.reddit_markdown
+    assert mgmt_bundle.slack_blocks[0]["type"] == "rich_text"
+    assert [el["type"] for el in mgmt_bundle.slack_blocks[0]["elements"]] == ["rich_text_section", "rich_text_quote"]
+    assert len(mgmt_bundle.slack_blocks) == 2
 
     await router.notify_trade_comment(
         dedupe_key="mgmt:TRD-RICH1:trail:12",
@@ -340,10 +345,16 @@ async def test_rich_glvnsorg_card_and_threaded_comments(tmp_path) -> None:
         attribution_summary="GOOD_ENTRY | WELL_MANAGED",
     )
     close_bundle = build_trade_closed_comment_bundle(ct, ms, profile)
-    assert "🎉 WIN · +1.71R" in close_bundle.reddit_markdown
+    assert "🏆 WIN · +1.71R" in close_bundle.reddit_markdown
     assert "📐 Trailing stop hit" in close_bundle.reddit_markdown
-    assert "| 📍" not in close_bundle.reddit_markdown
-    assert len(close_bundle.slack_blocks) >= 4
+    assert "Entry › BE › Lock › Trail › **Exit**" in close_bundle.reddit_markdown
+    assert "peak capture" in close_bundle.reddit_markdown
+    assert close_bundle.slack_color == "#F5B700"
+    for forbidden_fmt in ("|---", "|:--", "BUY · LONG", "▰", "▓", "▕", "> 💡"):
+        assert forbidden_fmt not in close_bundle.reddit_markdown
+    assert close_bundle.slack_blocks[0]["type"] == "rich_text"
+    assert [el["type"] for el in close_bundle.slack_blocks[0]["elements"]] == ["rich_text_section", "rich_text_quote"]
+    assert len(close_bundle.slack_blocks) == 2
     await router.notify_trade_comment(
         dedupe_key="close:TRD-RICH1",
         trade_id=pos.trade_id,
@@ -415,9 +426,15 @@ async def test_warning_comment_bundle_and_alert_mention(tmp_path) -> None:
         headline="⚠️ RISK WARNING · DRAWDOWN",
         note="Position moved against entry. Watch protective stop and momentum closely.",
     )
-    assert bundle.slack_blocks[0]["type"] == "section"
-    assert "⚠️ RISK WARNING · DRAWDOWN" in bundle.slack_blocks[0]["text"]["text"]
+    assert bundle.slack_blocks[0]["type"] == "rich_text"
+    warn_rt_text = str(bundle.slack_blocks[0])
+    assert "⚠️ RISK WARNING · DRAWDOWN" in warn_rt_text
+    assert "Pressure" in warn_rt_text
+    assert all(b["type"] != "table" for b in bundle.slack_blocks)
     assert "⚠️ RISK WARNING · DRAWDOWN" in bundle.reddit_markdown
+    assert "> **Protective SL:**" in bundle.reddit_markdown
+    for forbidden_fmt in ("|---", "|:--", "▓", "▰", "BUY · LONG", "> 💡"):
+        assert forbidden_fmt not in bundle.reddit_markdown
     combined_text = (
         bundle.slack_text
         + "\n"
@@ -453,7 +470,7 @@ async def test_warning_comment_bundle_and_alert_mention(tmp_path) -> None:
     sent_warn = router.slack.sent_messages[-1]
     assert sent_warn["text"].startswith("<!here> ")
     assert sent_warn["reply_broadcast"] is True
-    assert sent_warn["blocks"][0]["type"] == "section"
+    assert sent_warn["blocks"][0]["type"] == "rich_text"
     assert sent_warn["blocks"][-1]["type"] == "context"
     assert "<!here>" in sent_warn["blocks"][-1]["elements"][0]["text"]
 
@@ -534,3 +551,158 @@ def test_volatility_1s_vs_standard_index_disambiguation() -> None:
     )
     assert "Volatility 15 (1s) Index (`1HZ15V`)" in warn.reddit_markdown
     assert "Volatility 15 (1s) Index (1HZ15V)" in warn.slack_text
+
+
+def test_explicit_tp_vs_dynamic_est_tp_and_concise_surfaces() -> None:
+    now = datetime(2026, 1, 1, 15, 0, tzinfo=UTC)
+    profile = SymbolProfile(symbol="frxEURUSD", description="EUR/USD", primary_timeframe=300)
+    ms = make_market_state(symbol="frxEURUSD", close=1.0845, val=0.5, prev_val=0.2)
+    sig_no_conf = TradeSignal(
+        signal_id="sig-fx-1",
+        symbol="frxEURUSD",
+        direction=TradeDirection.BUY,
+        signal_type=SignalType.NEW_OPPORTUNITY,
+        squeeze_state=SqueezeState.SQUEEZE_OFF,
+        momentum_state=MomentumState.STRONG_BULLISH,
+        momentum_strength=0.75,
+        confidence=0.0,
+        regime=MarketRegime.EXPANSION_TREND,
+        timestamp=now,
+        timeframe_sec=300,
+        entry_price=1.0845,
+        suggested_stop=1.0825,
+        initial_risk_distance=0.0020,
+    )
+    pos_explicit_tp = Position(
+        trade_id="TRD-FX-1",
+        idempotency_key="idem-fx-1",
+        symbol="frxEURUSD",
+        direction=TradeDirection.BUY,
+        stage=TradeStage.ENTERED,
+        entry_price=1.0845,
+        current_price=1.0845,
+        initial_stop=1.0825,
+        current_stop=1.0825,
+        take_profit=1.0885,
+        stake=100.0,
+        remaining_fraction=1.0,
+        multiplier=100.0,
+        initial_risk_amount=100.0,
+        initial_risk_distance=0.0020,
+        opened_at=now,
+        last_updated_at=now,
+    )
+    bundle = build_trade_opened_bundle(pos_explicit_tp, sig_no_conf, ms, profile, ManagementSettings(), risk_pct=0.01)
+    assert "`1.08850`" not in bundle.reddit_markdown
+    assert "> 🎯 **TARGET** · `1.0885` · `+2.0R` (+0.37%)" in bundle.reddit_markdown
+    assert "**R:R `1:2.0`**" in bundle.reddit_markdown
+    assert "Fixed target" in bundle.reddit_markdown
+    assert "TP3" not in bundle.reddit_markdown
+    assert "Est. targets" not in bundle.reddit_markdown
+    assert "Signal Strength" not in bundle.reddit_markdown
+    assert "▰" not in bundle.reddit_markdown
+    assert "|---" not in bundle.reddit_markdown
+
+    sig_msg = SlackNotifier.format_signal(
+        TradeSignal(
+            signal_id="sig-fx-2",
+            symbol="frxEURUSD",
+            direction=TradeDirection.SELL,
+            signal_type=SignalType.NEW_OPPORTUNITY,
+            squeeze_state=SqueezeState.SQUEEZE_OFF,
+            momentum_state=MomentumState.STRONG_BEARISH,
+            momentum_strength=0.80,
+            confidence=0.84,
+            regime=MarketRegime.EXPANSION_TREND,
+            timestamp=now,
+            timeframe_sec=900,
+            entry_price=1.0845,
+            suggested_stop=1.0865,
+            initial_risk_distance=0.0020,
+        )
+    )
+    assert "SHORT" in sig_msg and "SELL · SHORT" not in sig_msg
+    assert "M15" in sig_msg
+    assert "Est. Take Profit" in sig_msg
+    assert "Squeeze:" not in sig_msg
+
+    ct = ClosedTrade(
+        trade_id="TRD-FX-1",
+        timestamp=now,
+        closed_at=now,
+        symbol="frxEURUSD",
+        direction=TradeDirection.BUY,
+        entry=1.0845,
+        initial_risk=100.0,
+        initial_stop=1.0825,
+        final_stop=1.0885,
+        exit=1.0885,
+        exit_reason=ExitReason.TAKE_PROFIT,
+        duration_sec=1200.0,
+        bars_held=4,
+        pnl=200.0,
+        r_multiple=2.0,
+        mfe=2.0,
+        mae=-0.1,
+        highest_profit=200.0,
+        lowest_drawdown=-10.0,
+        squeeze_state_at_entry="SQUEEZE_OFF",
+        squeeze_state_at_exit="SQUEEZE_OFF",
+        momentum_at_entry=0.5,
+        momentum_at_exit=0.8,
+        policy=ManagementPolicy.DYNAMIC_MANAGEMENT,
+    )
+    recap_title, recap_body = RedditPublisher.build_trade_recap_post(ct)
+    assert "LONG" in recap_title and "BUY · LONG" not in recap_title
+    assert "|---" not in recap_body
+    assert "WHAT HAPPENED" not in recap_body
+
+    pulse_title, pulse_body = RedditPublisher.build_market_pulse_post({"frxEURUSD": ms})
+    assert "Market Pulse" in pulse_title
+    assert "|---" not in pulse_body
+    assert "WHAT HAPPENED" not in pulse_body
+
+    # Mirrored SHORT verification (STOP above ENTRY above TP1..TP3)
+    short_sig = TradeSignal(
+        signal_id="sig-short-1",
+        symbol="frxEURUSD",
+        direction=TradeDirection.SELL,
+        signal_type=SignalType.NEW_OPPORTUNITY,
+        squeeze_state=SqueezeState.SQUEEZE_OFF,
+        momentum_state=MomentumState.STRONG_BEARISH,
+        momentum_strength=0.81,
+        confidence=0.84,
+        regime=MarketRegime.EXPANSION_TREND,
+        timestamp=now,
+        timeframe_sec=900,
+        entry_price=1.0845,
+        suggested_stop=1.0865,
+        initial_risk_distance=0.0020,
+    )
+    short_pos = Position(
+        trade_id="TRD-SHORT-1",
+        idempotency_key="idem-short-1",
+        symbol="frxEURUSD",
+        direction=TradeDirection.SELL,
+        stage=TradeStage.ENTERED,
+        entry_price=1.0845,
+        current_price=1.0845,
+        initial_stop=1.0865,
+        current_stop=1.0865,
+        take_profit=None,
+        stake=100.0,
+        remaining_fraction=1.0,
+        multiplier=100.0,
+        initial_risk_amount=100.0,
+        initial_risk_distance=0.0020,
+        opened_at=now,
+        last_updated_at=now,
+    )
+    short_bundle = build_trade_opened_bundle(short_pos, short_sig, ms, profile, ManagementSettings(), risk_pct=0.01)
+    assert short_bundle.slack_color == "#FF4D6A"
+    s_md = short_bundle.reddit_markdown
+    assert s_md.startswith("### 🔴 SHORT — EUR/USD (`frxEURUSD`)")
+    assert "SELL · SHORT" not in s_md
+    assert s_md.index("**STOP**") < s_md.index("ENTRY") < s_md.index("**TP1**") < s_md.index("**TP2**") < s_md.index("**TP3**")
+    s_quote = str(short_bundle.slack_blocks[1])
+    assert "TP1" in s_quote and "STOP" in s_quote and "ENTRY" in s_quote

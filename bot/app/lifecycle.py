@@ -463,6 +463,7 @@ class EngineOrchestrator:
             channel=target_channel,
             slack_text=bundle.slack_text,
             slack_blocks=bundle.slack_blocks,
+            slack_color=bundle.slack_color,
             reddit_title=bundle.title,
             reddit_body=bundle.reddit_markdown,
             reddit_flair=profile.reddit_flair,
@@ -539,6 +540,7 @@ class EngineOrchestrator:
             thread_ts=pos.metadata.get("slack_thread_ts"),
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
+            slack_color=comment_bundle.slack_color,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=decision.action.value.lower(),
@@ -574,13 +576,13 @@ class EngineOrchestrator:
             warning_kind = "DANGER_ZONE"
             headline = "🚨 DANGER ZONE · NEAR STOP"
             priority = AlertPriority.CRITICAL
-            note = "Price is dangerously close to protective stop. Review risk immediately."
+            note = "CRITICAL"
             label = "danger_zone"
         else:
             warning_kind = "DRAWDOWN_WARNING"
             headline = "⚠️ RISK WARNING · DRAWDOWN"
             priority = AlertPriority.WARNING
-            note = "Position moved against entry. Watch protective stop and momentum closely."
+            note = "PRESSURE"
             label = "risk_warning"
 
         comment_bundle = build_position_warning_comment_bundle(
@@ -590,6 +592,7 @@ class EngineOrchestrator:
             warning_kind=warning_kind,
             headline=headline,
             note=note,
+            management_cfg=self.settings.management,
         )
         await self.notifier.notify_trade_comment(
             dedupe_key=f"warn:{pos.trade_id}:dd:{deepest:.2f}",
@@ -599,6 +602,7 @@ class EngineOrchestrator:
             thread_ts=pos.metadata.get("slack_thread_ts"),
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
+            slack_color=comment_bundle.slack_color,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=label,
@@ -634,28 +638,21 @@ class EngineOrchestrator:
             rank = 3
             headline = "🚨 EXIT WARNING · STRONG REVERSAL"
             priority = AlertPriority.CRITICAL
-            note = "Severe volatility or strong opposing momentum shift detected. Review position immediately."
+            note = "CRITICAL"
             label = "exit_warning"
         elif signal.signal_type == SignalType.REVERSAL_WARNING:
             warn_kind = "REVERSAL_WARNING"
             rank = 2
             headline = "⚠️ REVERSAL WARNING · MOMENTUM SHIFT"
             priority = AlertPriority.WARNING
-            note = "Squeeze momentum crossed or showed exhaustion against this position. Watch protective stop closely."
+            note = "PRESSURE"
             label = "reversal_warning"
         elif signal.signal_type == SignalType.MOMENTUM_WEAKENING or entered_momentum_decay:
             warn_kind = "MOMENTUM_WEAKENING"
             rank = 1
             headline = "🟡 TREND WEAKENING · MOMENTUM FADING"
             priority = AlertPriority.NOTICE
-            note = (
-                "Histogram shifted from bright to dark (deceleration bar). "
-                "Conservative traders can scale out or take profit now; "
-                "stop is actively guarded for a 2nd fade bar or structure break."
-                if pos.unrealized_r() > 0
-                else "Trend velocity started weakening before target. "
-                "Watch protective stop closely and prepare for early exit if weakness continues."
-            )
+            note = "WATCH"
             label = "momentum_weakening"
         else:
             return False
@@ -681,10 +678,7 @@ class EngineOrchestrator:
             warning_kind=warn_kind,
             headline=headline,
             note=note,
-            detail=(
-                f"Squeeze: {state.squeeze_state.value} · "
-                f"Momentum: {state.momentum_state.value} · Regime: {state.regime.value}"
-            ),
+            management_cfg=self.settings.management,
         )
         await self.notifier.notify_trade_comment(
             dedupe_key=f"warn:{pos.trade_id}:thesis:{warn_kind}:{pos.bars_held}",
@@ -694,6 +688,7 @@ class EngineOrchestrator:
             thread_ts=pos.metadata.get("slack_thread_ts"),
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
+            slack_color=comment_bundle.slack_color,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=label,
@@ -789,7 +784,7 @@ class EngineOrchestrator:
         self.latest_action = f"CLOSED:{reason.value}"
         self.latest_reason = closed.attribution_summary
 
-        close_bundle = build_trade_closed_comment_bundle(closed, state, profile)
+        close_bundle = build_trade_closed_comment_bundle(closed, state, profile, self.settings.management)
         await self.notifier.notify_trade_comment(
             dedupe_key=f"close:{closed.trade_id}",
             trade_id=closed.trade_id,
@@ -798,6 +793,7 @@ class EngineOrchestrator:
             thread_ts=pos.metadata.get("slack_thread_ts"),
             slack_text=close_bundle.slack_text,
             slack_blocks=close_bundle.slack_blocks,
+            slack_color=close_bundle.slack_color,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=close_bundle.reddit_markdown,
             label="closed",
@@ -900,14 +896,15 @@ class EngineOrchestrator:
             symbol_history_trades=history,
         )
         target_channel = profile.slack_channel or self.settings.notifications.slack_channel
-        slack_text = f"👀 *ANALYSIS SIGNAL ({cap_reason})*\n{bundle.slack_text}"
+        slack_text = f"⚡ *SIGNAL WATCH* · {bundle.slack_text}"
         await self.notifier.notify_trade_opened(
             trade_id=preview_pos.trade_id,
             channel=target_channel,
             slack_text=slack_text,
             slack_blocks=bundle.slack_blocks,
+            slack_color=bundle.slack_color,
             reddit_title=f"[SIGNAL WATCH] {bundle.title}",
-            reddit_body=f"> **Exposure Note:** Portfolio/group cap active (`{cap_reason}`) — published for analysis only.\n\n{bundle.reddit_markdown}",
+            reddit_body=f"⚡ *Signal Watch · Exposure cap active*\n\n{bundle.reddit_markdown}",
             reddit_flair=profile.reddit_flair,
         )
 

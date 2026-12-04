@@ -12,6 +12,7 @@ import type {
   SignalDto,
 } from '../shared/types.js';
 import {
+  actionBadge,
   appendRedditMentions,
   buildLiveFlairText,
   formatCalcComment,
@@ -19,6 +20,7 @@ import {
   formatHelpComment,
   formatLifecycleDm,
   formatPushAlert,
+  formatTfCode,
   isImportantLifecycleEvent,
   parseAlertUsernames,
 } from './formatters.js';
@@ -551,13 +553,26 @@ async function submitSignalPost(
     title: sig.title,
     createdEpoch: sig.publishedEpoch,
   });
+  const { label: actionLabel } = actionBadge(sig.direction);
+  const tfCode = formatTfCode(sig.card.tf);
+  const riskDist = Math.abs(sig.entry - sig.sl);
+  const pushSummary = [
+    `Entry ${sig.entry.toLocaleString('en-US', { minimumFractionDigits: sig.decimals, maximumFractionDigits: sig.decimals })}`,
+    `SL ${sig.sl.toLocaleString('en-US', { minimumFractionDigits: sig.decimals, maximumFractionDigits: sig.decimals })}`,
+    riskDist > 0 && sig.tp3 > 0
+      ? `Est. TP ${sig.tp3.toLocaleString('en-US', { minimumFractionDigits: sig.decimals, maximumFractionDigits: sig.decimals })} (1:${sig.card.r3.toFixed(1)})`
+      : '',
+    tfCode,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   await sendPushAlertToOptedInUsers(
     post.id as T3,
     formatPushAlert({
       title: sig.title,
-      kindTag: `${sig.direction} ENTRY`,
-      rLabel: `${sig.grade} ${sig.score}/100`,
-      body: sig.body,
+      kindTag: actionLabel,
+      rLabel: sig.grade && sig.score > 0 ? `${sig.grade} ${sig.score}/100` : '',
+      body: pushSummary,
     })
   );
   return post.id;
@@ -605,7 +620,7 @@ async function applyLifecycleToSignalPost(
       await reddit
         .submitComment({
           id: follower.commentId as T1,
-          text: `u/${follower.username} — **${ev.kindTag}${ev.rLabel ? ` (${ev.rLabel})` : ''}** update on **${postTitle}**:\n\n${ev.body}`,
+          text: `u/${follower.username} · **${ev.kindTag}${ev.rLabel ? ` (${ev.rLabel})` : ''}** · **${postTitle}**\n\n${ev.body}`,
         })
         .catch((err) => console.warn(`Could not reply to follower ${follower.username} (${follower.commentId}):`, err));
     }
@@ -814,6 +829,214 @@ export async function removeCommandCenterAndUpgradeSignalCards(subredditName: st
       await redis.set('ch:cleanup:v010:scalp15mPlainLadder', 'done');
     } catch (err) {
       console.error('v0.0.10 15m scalp upgrade failed:', err);
+    }
+  }
+
+  // 5. v0.0.11 upgrade: convert recent signal posts to concise institutional format
+  const proDone = await redis.get('ch:cleanup:v011:cleanProSignalCards');
+  if (!proDone) {
+    try {
+      const relay = await getSlackRelay();
+      await ensureSubredditChannels(subredditName);
+      const flairMap = await getFlairMap(subredditName);
+      const allMarketChs = MARKET_CHANNELS.filter((c) => c.id !== 'trading').map((c) => c.id);
+      const { signals } = await collectRecentSlackItems(relay, allMarketChs, 10);
+      const editedIds = new Set<string>();
+
+      for (const sig of signals) {
+        const postId = await redis.get(`ch:slackPost:${sig.channelId}:${sig.ts}`);
+        if (!postId || !postId.startsWith('t3_')) continue;
+        try {
+          const post = await reddit.getPostById(postId as T3);
+          await post.edit({ text: sig.body });
+          await ensureFlairApplied(subredditName, postId, sig.channelName, flairMap);
+          await redis.set(`ch:card:${postId}`, JSON.stringify(sig.detail));
+          await post.approve().catch(() => undefined);
+          editedIds.add(postId);
+          upgradedSignalCards.push(`pro:${postId}`);
+        } catch (err) {
+          console.warn(`Could not upgrade post ${postId} to pro format:`, err);
+        }
+      }
+
+      const recentPosts = await reddit.getNewPosts({ subredditName, limit: 25 }).all();
+      for (const p of recentPosts) {
+        if (editedIds.has(p.id)) continue;
+        if (p.authorName && p.authorName.toLowerCase() !== 'cerynaean-hind') continue;
+        const body = p.body ?? '';
+        if (!/### 🪜 Profit & Protection Ladder|### ⚡ .*Scalp Readout|### 💡 Why This Setup/i.test(body)) {
+          continue;
+        }
+        try {
+          const detail = await getSignalCardDetail(p.id);
+          if (detail) {
+            await p.edit({ text: formatOptionBSignalBody(detail.card, detail) });
+            upgradedSignalCards.push(`pro-card:${p.id}`);
+          }
+        } catch (err) {
+          console.warn(`Could not rebuild cached pro post ${p.id}:`, err);
+        }
+      }
+
+      await redis.set('ch:cleanup:v011:cleanProSignalCards', 'done');
+    } catch (err) {
+      console.error('v0.0.11 pro signal upgrade failed:', err);
+    }
+  }
+
+  // 6. v0.0.12 upgrade: apply Signal-Ticket design (price ladder + R:R strip + Trade Track) to recent posts
+  const ticketDone = await redis.get('ch:cleanup:v012:signalTicketRedesign');
+  if (!ticketDone) {
+    try {
+      const relay = await getSlackRelay();
+      await ensureSubredditChannels(subredditName);
+      const flairMap = await getFlairMap(subredditName);
+      const allMarketChs = MARKET_CHANNELS.filter((c) => c.id !== 'trading').map((c) => c.id);
+      const { signals } = await collectRecentSlackItems(relay, allMarketChs, 10);
+      const editedIds = new Set<string>();
+
+      for (const sig of signals) {
+        const postId = await redis.get(`ch:slackPost:${sig.channelId}:${sig.ts}`);
+        if (!postId || !postId.startsWith('t3_')) continue;
+        try {
+          const post = await reddit.getPostById(postId as T3);
+          await post.edit({ text: sig.body });
+          await ensureFlairApplied(subredditName, postId, sig.channelName, flairMap);
+          await redis.set(`ch:card:${postId}`, JSON.stringify(sig.detail));
+          await post.approve().catch(() => undefined);
+          editedIds.add(postId);
+          upgradedSignalCards.push(`ticket:${postId}`);
+        } catch (err) {
+          console.warn(`Could not upgrade post ${postId} to Signal-Ticket:`, err);
+        }
+      }
+
+      const recentPosts = await reddit.getNewPosts({ subredditName, limit: 25 }).all();
+      for (const p of recentPosts) {
+        if (editedIds.has(p.id)) continue;
+        if (p.authorName && p.authorName.toLowerCase() !== 'cerynaean-hind') continue;
+        const body = p.body ?? '';
+        if (!/\| Parameter \| Value \||### 🪜 Profit & Protection Ladder/i.test(body)) {
+          continue;
+        }
+        try {
+          const detail = await getSignalCardDetail(p.id);
+          if (detail) {
+            await p.edit({ text: formatOptionBSignalBody(detail.card, detail) });
+            upgradedSignalCards.push(`ticket-card:${p.id}`);
+          }
+        } catch (err) {
+          console.warn(`Could not rebuild cached Signal-Ticket post ${p.id}:`, err);
+        }
+      }
+
+      await redis.set('ch:cleanup:v012:signalTicketRedesign', 'done');
+    } catch (err) {
+      console.error('v0.0.12 Signal-Ticket upgrade failed:', err);
+    }
+  }
+
+  // 7. v0.0.13 upgrade: apply Chronograph Horizon Telemetry redesign to recent posts
+  const chronoDone = await redis.get('ch:cleanup:v013:chronographHorizonRedesign');
+  if (!chronoDone) {
+    try {
+      const relay = await getSlackRelay();
+      await ensureSubredditChannels(subredditName);
+      const flairMap = await getFlairMap(subredditName);
+      const allMarketChs = MARKET_CHANNELS.filter((c) => c.id !== 'trading').map((c) => c.id);
+      const { signals } = await collectRecentSlackItems(relay, allMarketChs, 10);
+      const editedIds = new Set<string>();
+
+      for (const sig of signals) {
+        const postId = await redis.get(`ch:slackPost:${sig.channelId}:${sig.ts}`);
+        if (!postId || !postId.startsWith('t3_')) continue;
+        try {
+          const post = await reddit.getPostById(postId as T3);
+          await post.edit({ text: sig.body });
+          await ensureFlairApplied(subredditName, postId, sig.channelName, flairMap);
+          await redis.set(`ch:card:${postId}`, JSON.stringify(sig.detail));
+          await post.approve().catch(() => undefined);
+          editedIds.add(postId);
+          upgradedSignalCards.push(`chrono:${postId}`);
+        } catch (err) {
+          console.warn(`Could not upgrade post ${postId} to Chronograph Horizon:`, err);
+        }
+      }
+
+      const recentPosts = await reddit.getNewPosts({ subredditName, limit: 25 }).all();
+      for (const p of recentPosts) {
+        if (editedIds.has(p.id)) continue;
+        if (p.authorName && p.authorName.toLowerCase() !== 'cerynaean-hind') continue;
+        const body = p.body ?? '';
+        if (!/\| \| Level \| Price \| Reward \||\| Parameter \| Value \|/i.test(body)) {
+          continue;
+        }
+        try {
+          const detail = await getSignalCardDetail(p.id);
+          if (detail) {
+            await p.edit({ text: formatOptionBSignalBody(detail.card, detail) });
+            upgradedSignalCards.push(`chrono-card:${p.id}`);
+          }
+        } catch (err) {
+          console.warn(`Could not rebuild cached Chronograph post ${p.id}:`, err);
+        }
+      }
+
+      await redis.set('ch:cleanup:v013:chronographHorizonRedesign', 'done');
+    } catch (err) {
+      console.error('v0.0.13 Chronograph Horizon upgrade failed:', err);
+    }
+  }
+
+  // 8. v0.0.14 upgrade: clean table-free, ASCII-free mobile-first text signal cards
+  const cleanDone = await redis.get('ch:cleanup:v014:cleanTextNoTablesRedesign');
+  if (!cleanDone) {
+    try {
+      const relay = await getSlackRelay();
+      await ensureSubredditChannels(subredditName);
+      const flairMap = await getFlairMap(subredditName);
+      const allMarketChs = MARKET_CHANNELS.filter((c) => c.id !== 'trading').map((c) => c.id);
+      const { signals } = await collectRecentSlackItems(relay, allMarketChs, 10);
+      const editedIds = new Set<string>();
+
+      for (const sig of signals) {
+        const postId = await redis.get(`ch:slackPost:${sig.channelId}:${sig.ts}`);
+        if (!postId || !postId.startsWith('t3_')) continue;
+        try {
+          const post = await reddit.getPostById(postId as T3);
+          await post.edit({ text: sig.body });
+          await ensureFlairApplied(subredditName, postId, sig.channelName, flairMap);
+          await redis.set(`ch:card:${postId}`, JSON.stringify(sig.detail));
+          await post.approve().catch(() => undefined);
+          editedIds.add(postId);
+          upgradedSignalCards.push(`clean14:${postId}`);
+        } catch (err) {
+          console.warn(`Could not upgrade post ${postId} to clean table-free format:`, err);
+        }
+      }
+
+      const recentPosts = await reddit.getNewPosts({ subredditName, limit: 25 }).all();
+      for (const p of recentPosts) {
+        if (editedIds.has(p.id)) continue;
+        if (p.authorName && p.authorName.toLowerCase() !== 'cerynaean-hind') continue;
+        const body = p.body ?? '';
+        if (!/\| Zone \| Level \||\| \| Level \| Price \| Reward \||\| Parameter \| Value \|/i.test(body)) {
+          continue;
+        }
+        try {
+          const detail = await getSignalCardDetail(p.id);
+          if (detail) {
+            await p.edit({ text: formatOptionBSignalBody(detail.card, detail) });
+            upgradedSignalCards.push(`clean14-card:${p.id}`);
+          }
+        } catch (err) {
+          console.warn(`Could not rebuild cached post ${p.id}:`, err);
+        }
+      }
+
+      await redis.set('ch:cleanup:v014:cleanTextNoTablesRedesign', 'done');
+    } catch (err) {
+      console.error('v0.0.14 clean text upgrade failed:', err);
     }
   }
 

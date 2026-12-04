@@ -18,11 +18,6 @@ function fmtPx(value: number, decimals: number): string {
   });
 }
 
-function fmtSigned(value: number, decimals: number): string {
-  const sign = value >= 0 ? '+' : '';
-  return `${sign}${fmtPx(value, decimals)}`;
-}
-
 function fmtUtc(epoch: number): string {
   const d = new Date(epoch * 1000);
   const hh = String(d.getUTCHours()).padStart(2, '0');
@@ -36,195 +31,326 @@ function fmtPf(pf: number | null, inf: boolean): string {
   return pf.toFixed(2);
 }
 
-function biasArrow(bias: string): string {
-  if (bias === 'Bullish') return '▲';
-  if (bias === 'Bearish') return '▼';
-  return '◆';
+function biasDot(bias: string): string {
+  if (bias === 'Bullish') return '🟢';
+  if (bias === 'Bearish') return '🔴';
+  return '⚪';
 }
 
-export function formatOpenTradePost(t: OpenTradeDto): { title: string; body: string } {
-  const dot = t.direction === 'LONG' ? '🟢' : '🔴';
-  const ch = getChannelDef(t.channel_name);
-  const dec = t.decimals;
-  const strat = t.bar_seconds >= 3600 ? 'v3 1h' : t.bar_seconds >= 1800 ? 'v3 30m' : t.bar_seconds >= 900 ? 'v2 15m' : 'v1 5m';
-  const stageTxt =
-    t.stage >= 2
-      ? `TP2 Banked (+${t.banked.toFixed(2)}R)`
-      : t.stage === 1
-        ? `TP1 Banked (+${t.banked.toFixed(2)}R)`
-        : t.be_locked
-          ? 'Breakeven Locked'
-          : 'Active (Stage 0)';
-  const title = `${dot} ${t.direction} · ${t.name} (${t.symbol}) · Grade ${t.grade || 'B+'} · ${strat} Live Signal`.slice(
-    0,
-    295
-  );
-  const body = [
-    `**${ch.flairText}** · \`${t.symbol}\` · ${t.regime_badge} · **Status:** ${stageTxt}`,
-    '',
-    '### 📋 Active Trade Plan',
-    '',
-    '| Level | Price | Target |',
-    '|---|---:|---|',
-    `| **Entry** | \`${fmtPx(t.entry, dec)}\` | Market spot close |`,
-    `| **Active Stop Loss** | \`${fmtPx(t.active_sl, dec)}\` | Initial SL \`${fmtPx(t.sl, dec)}\` |`,
-    `| **TP1** | \`${fmtPx(t.tp1, dec)}\` | \`${t.r1.toFixed(2)}R\` (Bank partial, SL → BE) |`,
-    `| **TP2** | \`${fmtPx(t.tp2, dec)}\` | \`${t.r2.toFixed(2)}R\` (Bank partial, SL → TP1) |`,
-    `| **TP3** | \`${fmtPx(t.tp3, dec)}\` | \`${t.r3.toFixed(2)}R\` (ATR trailing runner) |`,
-    '',
-    `- **Progress:** Bar \`${t.bars}/${t.horizon}\` · **MFE:** \`${t.max_favorable_r >= 0 ? '+' : ''}${t.max_favorable_r.toFixed(2)}R\` · **MAE:** \`${t.max_adverse_r >= 0 ? '+' : ''}${t.max_adverse_r.toFixed(2)}R\``,
-    '',
-    '---',
-    `*Live monitoring is ON: TP1/TP2/TP3, SL→BE, trailing stops, and exits will be commented directly below this post. Comment \`!calc ${t.symbol} 1000 1\` for exact position sizing or \`!scan ${t.symbol}\` for a live refresh. Not financial advice.*`,
-  ].join('\n');
-  return { title, body };
+export function formatTfCode(rawTf?: string, barSeconds?: number): string {
+  const clean = (rawTf || '')
+    .replace(/^v\d+\s*·\s*/i, '')
+    .trim()
+    .toUpperCase();
+  if (/^(M\d+|H\d+|D\d+)$/.test(clean)) return clean;
+  const mMatch = clean.match(/^(\d+)M$/);
+  if (mMatch) return `M${mMatch[1]}`;
+  const hMatch = clean.match(/^(\d+)H$/);
+  if (hMatch) return `H${hMatch[1]}`;
+  const dMatch = clean.match(/^(\d+)D$/);
+  if (dMatch) return `D${dMatch[1]}`;
+  if (barSeconds && Number.isFinite(barSeconds)) {
+    if (barSeconds >= 86400) return `D${Math.max(1, Math.round(barSeconds / 86400))}`;
+    if (barSeconds >= 3600) return `H${Math.max(1, Math.round(barSeconds / 3600))}`;
+    if (barSeconds >= 60) return `M${Math.max(1, Math.round(barSeconds / 60))}`;
+  }
+  return 'M15';
 }
 
-export function formatSignalPostTitle(sig: SignalDto): string {
-  const dot = sig.direction === 'LONG' ? '🟢' : '🔴';
-  const strat =
-    sig.strategy_mode === 'v3_regime'
-      ? `v3 ${sig.timeframe}`
-      : sig.strategy_mode === 'v2_structure'
-        ? 'v2 15m'
-        : 'v1 5m';
-  const raw = `${dot} ${sig.direction} · ${sig.name} (${sig.symbol}) · Grade ${sig.grade} · Score ${Math.round(sig.score)}/100 · ${strat}`;
-  return raw.slice(0, 295);
+export function actionBadge(direction: 'LONG' | 'SHORT'): { dot: string; label: string } {
+  return direction === 'LONG' ? { dot: '🟢', label: 'LONG' } : { dot: '🔴', label: 'SHORT' };
 }
 
-export function formatSignalPostBody(sig: SignalDto): string {
-  const { plan, adaptation: ad, decimals: dec } = sig;
-  const ch = getChannelDef(sig.channel_name);
-  const [r1, r2, r3] = plan.tp_r;
-  const p1Pct = Math.round(ad.partial_tp1 * 100);
-  const p2Pct = Math.round((1 - ad.partial_tp1) * 50);
-  const remPct = Math.max(0, 100 - p1Pct - p2Pct);
-  const riskPct = plan.entry ? (plan.risk / plan.entry) * 100 : 0;
-  const atrMult = plan.atr ? plan.risk / plan.atr : 0;
-  const edgeBadge =
-    sig.edge_status === 'validated'
-      ? '✅ Proven Net-of-Cost Edge'
-      : sig.edge_status === 'negative'
-        ? '🚫 Negative Historical Edge'
-        : '⚠️ Unvalidated Edge';
-  const stratTag =
-    sig.strategy_mode === 'v3_regime'
-      ? `Strategy v3 (${sig.timeframe.toUpperCase()} Regime)`
-      : sig.strategy_mode === 'v2_structure'
-        ? 'Strategy v2 (15m Structure)'
-        : 'Strategy v1 (5m Squeeze)';
+export function gradeBadge(grade: string): string {
+  const map: Record<string, string> = {
+    'A+': '💎 A+',
+    A: '🏆 A',
+    'B+': '🔥 B+',
+    B: '⚡ B',
+    'C+': '✨ C+',
+    C: '🎯 C',
+  };
+  const clean = (grade || '').trim().toUpperCase();
+  if (!clean) return '';
+  return map[clean] ?? `🎯 ${clean}`;
+}
 
-  const dirSign = sig.direction === 'LONG' ? 1 : -1;
-  const bePx = plan.entry + dirSign * plan.risk * 0.5;
+function movePctStr(price: number, entry: number): string {
+  if (!Number.isFinite(entry) || entry <= 0) return '—';
+  const pct = ((price - entry) / entry) * 100;
+  return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+}
+
+export function stageTrail(stageIdx: number): string {
+  const stages = ['Entry', 'BE', 'Lock', 'Trail', 'Exit'];
+  const idx = Math.max(0, Math.min(stages.length - 1, stageIdx));
+  return stages.map((s, i) => (i === idx ? `**${s}**` : s)).join(' › ');
+}
+
+export interface TicketTarget {
+  label: string;
+  price: number;
+  r: number;
+}
+
+export interface TicketParams {
+  dir: 'LONG' | 'SHORT';
+  name: string;
+  sym: string;
+  tfCode: string;
+  grade: string;
+  score: number;
+  entry: number;
+  sl: number;
+  dec: number;
+  targets: TicketTarget[];
+  estimated: boolean;
+  riskPct?: number;
+  limit?: number;
+  validUntil?: string;
+  timeUtc?: string;
+  extraLines?: string[];
+}
+
+/**
+ * Editorial mobile-first Reddit Signal Card: zero tables, zero ASCII, tight rhythm.
+ */
+export function renderSignalTicket(p: TicketParams): string {
+  const { dot, label } = actionBadge(p.dir);
+  const gBadge = p.grade ? gradeBadge(p.grade) : '';
+  const hasScore = Number.isFinite(p.score) && p.score > 0;
+
+  const risk = Math.abs(p.entry - p.sl);
+  const targets = p.targets.filter((t) => Number.isFinite(t.price) && t.price > 0 && risk > 1e-12);
+  const top = targets.length ? targets.reduce((a, b) => (b.r > a.r ? b : a)) : null;
+
+  const metaBits = [`\`${p.tfCode}\``];
+  if (gBadge || hasScore) {
+    metaBits.push([gBadge ? `**${gBadge}**` : '', hasScore ? `\`${Math.round(p.score)}/100\`` : ''].filter(Boolean).join(' '));
+  }
+  if (top) {
+    metaBits.push(`**R:R \`1:${top.r.toFixed(1)}\`**`);
+  }
+  if (p.timeUtc) metaBits.push(p.timeUtc);
+
+  const rows: { label: string; price: number; rStr: string; move: string; kind: 'entry' | 'stop' | 'target' }[] = [
+    { label: 'ENTRY', price: p.entry, rStr: '0.0R', move: 'Market', kind: 'entry' as const },
+    { label: 'STOP', price: p.sl, rStr: '-1.0R', move: movePctStr(p.sl, p.entry), kind: 'stop' as const },
+    ...targets.map((t) => ({
+      label: t.label,
+      price: t.price,
+      rStr: `+${t.r.toFixed(1)}R`,
+      move: movePctStr(t.price, p.entry),
+      kind: 'target' as const,
+    })),
+  ].sort((a, b) => b.price - a.price);
+
+  const quoteHdr = targets.length
+    ? p.estimated
+      ? '**Targets (Est.)**'
+      : '**Fixed Target**'
+    : '**Trade Plan**';
+  const hasLimit = p.limit !== undefined && Math.abs(p.limit - p.entry) > 1e-9;
+
+  const quoteLines: string[] = [`> ${quoteHdr}`];
+  for (const r of rows) {
+    const px = fmtPx(r.price, p.dec);
+    if (r.kind === 'entry') {
+      quoteLines.push(`> **📍 ENTRY · \`${px}\`** · Market`);
+      if (hasLimit && p.limit !== undefined) {
+        quoteLines.push(
+          `> 📥 **Limit** · \`${fmtPx(p.limit, p.dec)}\`${p.validUntil ? ` · until ${p.validUntil}` : ''}`
+        );
+      }
+    } else if (r.kind === 'stop') {
+      quoteLines.push(`> 🛑 **STOP** · \`${px}\` · \`${r.rStr}\` (${r.move})`);
+    } else {
+      quoteLines.push(`> 🎯 **${r.label}** · \`${px}\` · \`${r.rStr}\` (${r.move})`);
+    }
+  }
+  const formattedQuote = quoteLines.map((ln, i) => (i < quoteLines.length - 1 ? `${ln}  ` : ln)).join('\n');
+
   const lines: string[] = [
-    `- 📍 **Entry:** \`${fmtPx(plan.entry, dec)}\`${Math.abs(plan.entry_limit - plan.entry) > 1e-9 ? ` (Pullback \`${fmtPx(plan.entry_limit, dec)}\` until ${fmtUtc(sig.valid_until)})` : ''}`,
-    `- 🛡️ **Stop Loss:** \`${fmtPx(plan.sl, dec)}\` (${riskPct.toFixed(2)}% · \`${atrMult.toFixed(1)}× ATR\`)`,
-    `- ⚖️ **Position Risk:** \`≤ ${ad.size_mult.toFixed(2)}%\` equity  ·  ${stratTag} · ${edgeBadge}`,
-    `- ⏱️ **Timeframe & Monitor:** \`${sig.timeframe || '5m'}\` pure squeeze · Monitored live until close`,
+    `### ${dot} ${label} — ${p.name} (\`${p.sym}\`)`,
+    metaBits.join(' · '),
     '',
-    '### 🪜 Profit & Protection Ladder',
-    '',
-    `🔐 **Breakeven** (+0.50R) ➜ \`${fmtPx(bePx, dec)}\` · Move stop to entry`,
-    `🔒 **TP1 (${r1.toFixed(2)}R)** ➜ \`${fmtPx(plan.tp1, dec)}\` · Bank **${p1Pct}%**, move SL → Breakeven`,
-    `📐 **TP2 (${r2.toFixed(2)}R)** ➜ \`${fmtPx(plan.tp2, dec)}\` · Bank **${p2Pct}%**, move SL → TP1`,
-    `🚀 **TP3 (${r3.toFixed(2)}R)** ➜ \`${fmtPx(plan.tp3, dec)}\` · Trail **${remPct}%** runner at \`${ad.trail_atr_mult.toFixed(1)}× ATR\``,
-    '',
+    formattedQuote,
   ];
+  if (p.extraLines?.length) lines.push('', ...p.extraLines);
 
-  const passed = sig.checks.filter((c) => c.passed).map((c) => c.label);
-  const missed = sig.checks.filter((c) => !c.passed).map((c) => c.label);
-  lines.push(`### ✅ Confluence (${passed.length}/${sig.checks.length} Passed)`);
-  if (passed.length) lines.push(`- **Passed:** ${passed.join(' · ')}`);
-  if (missed.length) lines.push(`- **Missed:** ${missed.join(' · ')}`);
-  lines.push('');
-
-  if (sig.reasons.length) {
-    lines.push('### 💡 Why This Setup');
-    for (const r of sig.reasons) lines.push(`- ${r}`);
-    lines.push('');
-  }
-
-  if (sig.warnings.length) {
-    lines.push('### ⚠️ Watch-outs');
-    for (const w of sig.warnings) lines.push(`- ${w}`);
-    lines.push('');
-  }
-
-  const e = sig.edge_dir;
-  const costNote = sig.net_of_costs ? ' (net of spread & gap costs)' : '';
-  lines.push(`📒 **Track Record${costNote}:**`);
-  if (e.n > 0) {
-    lines.push(
-      `\`${e.n}\` trades · TP1 Hit \`${Math.round(e.tp1_rate * 100)}%\` · Win \`${Math.round(e.win_rate * 100)}%\` · Avg \`${e.avg_r >= 0 ? '+' : ''}${e.avg_r.toFixed(2)}R\` · ${e.consistent ? '✅ Stable across both halves' : '⚠️ Variable across halves'}`
-    );
-  } else {
-    lines.push('No qualifying historical trades for this symbol/direction yet.');
-  }
+  const estNote = targets.length
+    ? p.estimated
+      ? 'Est. targets · exits managed dynamically'
+      : 'Fixed target'
+    : 'Dynamic exits';
 
   lines.push(
     '',
-    '---',
-    `*Live monitoring is ON: TP1/TP2/TP3, SL→BE, trailing stops, risk warnings, and early exits will be commented directly below this post. Comment \`!follow\` to get instant reply & DM alerts on every move, \`!calc ${sig.symbol} 1000 1\` for sizing, or \`!scan ${sig.symbol}\` for a live refresh. Not financial advice.*`
+    `**Stage:** ${stageTrail(0)}  `,
+    `^(${estNote} · Live updates follow in this thread · Comment !follow for alerts or !calc ${p.sym} 1000 1 for sizing)`
   );
   return lines.join('\n');
 }
 
+/** Collapses identical TP1/TP2/TP3 prices (single explicit target) so no extra targets are invented. */
+export function ticketTargets(tp1: number, tp2: number, tp3: number, r1: number, r2: number, r3: number): TicketTarget[] {
+  const same = (a: number, b: number): boolean => Math.abs(a - b) < 1e-9;
+  if (same(tp1, tp2) && same(tp2, tp3)) return [{ label: 'TARGET', price: tp3, r: r3 }];
+  return [
+    { label: 'TP1', price: tp1, r: r1 },
+    { label: 'TP2', price: tp2, r: r2 },
+    { label: 'TP3', price: tp3, r: r3 },
+  ];
+}
+
+export function formatOpenTradePost(t: OpenTradeDto): { title: string; body: string } {
+  const { dot, label } = actionBadge(t.direction);
+  const tfCode = formatTfCode('', t.bar_seconds);
+  const gBadge = t.grade ? gradeBadge(t.grade) : '';
+  const stageTxt =
+    t.stage >= 2
+      ? `💚 Protected · TP2 (+${t.banked.toFixed(2)}R)`
+      : t.stage === 1
+        ? `💚 Protected · TP1 (+${t.banked.toFixed(2)}R)`
+        : t.be_locked
+          ? '🛡️ Risk-Free · Breakeven'
+          : '🟢 Active';
+  const title = `${dot} ${label} · ${t.name} (${t.symbol}) · ${tfCode}${gBadge ? ` · ${gBadge}` : ''}`.slice(0, 295);
+  const body = renderSignalTicket({
+    dir: t.direction,
+    name: t.name,
+    sym: t.symbol,
+    tfCode,
+    grade: t.grade || '',
+    score: 0,
+    entry: t.entry,
+    sl: t.sl,
+    dec: t.decimals,
+    riskPct: t.entry > 0 && t.risk > 0 ? (t.risk / t.entry) * 100 : undefined,
+    targets: t.risk > 0 ? ticketTargets(t.tp1, t.tp2, t.tp3, t.r1, t.r2, t.r3) : [],
+    estimated: true,
+    extraLines: [
+      `> **Status:** ${stageTxt} · Bar \`${t.bars}/${t.horizon}\` · Active SL \`${fmtPx(t.active_sl, t.decimals)}\``,
+    ],
+  });
+  return { title, body };
+}
+
+export function formatSignalPostTitle(sig: SignalDto): string {
+  const { dot, label } = actionBadge(sig.direction);
+  const tfCode = formatTfCode(sig.timeframe, sig.bar_seconds);
+  const gBadge = sig.grade ? gradeBadge(sig.grade) : '';
+  return `${dot} ${label} · ${sig.name} (${sig.symbol}) · ${tfCode}${gBadge ? ` · ${gBadge}` : ''}`.slice(0, 295);
+}
+
+export function formatSignalPostBody(sig: SignalDto): string {
+  const { plan, decimals: dec } = sig;
+  const [r1, r2, r3] = plan.tp_r;
+  const hasRisk = plan.risk > 0 && plan.tp3 > 0;
+  return renderSignalTicket({
+    dir: sig.direction,
+    name: sig.name,
+    sym: sig.symbol,
+    tfCode: formatTfCode(sig.timeframe, sig.bar_seconds),
+    grade: sig.grade,
+    score: sig.score,
+    entry: plan.entry,
+    sl: plan.sl,
+    dec,
+    riskPct: plan.entry > 0 && plan.risk > 0 ? (plan.risk / plan.entry) * 100 : undefined,
+    targets: hasRisk ? ticketTargets(plan.tp1, plan.tp2, plan.tp3, r1, r2, r3) : [],
+    estimated: true,
+    limit: plan.entry_limit,
+    validUntil: fmtUtc(sig.valid_until),
+  });
+}
+
 export function formatLifecycleComment(ev: TradeEventDto): string {
   const dec = ev.decimals;
-  const p1Pct = Math.round(ev.partial_tp1 * 100);
-  const p2Pct = Math.round(ev.partial_tp2 * 100);
-  const remPct = Math.round(ev.runner_fraction * 100);
+  const { dot, label } = actionBadge(ev.direction);
   const oldS = fmtPx(ev.old_sl ?? ev.active_sl, dec);
   const newS = fmtPx(ev.new_sl ?? ev.active_sl, dec);
+  const entryPx = fmtPx(ev.entry, dec);
+  const curPx = fmtPx(ev.price, dec);
   const rTxt = `${ev.r_total >= 0 ? '+' : ''}${ev.r_total.toFixed(2)}R`;
 
-  let headline = `🔔 ${ev.kind} · ${ev.direction} ${ev.name}`;
-  let doNow = ev.reason || `Update recorded at \`${fmtPx(ev.price, dec)}\` (\`${rTxt}\`).`;
+  let headline = `🔄 UPDATE · ${rTxt}`;
+  let health = ev.r_total >= 0.25 ? '🟢 Healthy' : ev.r_total <= -0.5 ? '🟠 Pressure' : '🟡 Watch';
+  let stopDisplay = `\`${newS}\``;
+  let stopMoved = false;
 
   if (ev.kind === 'PARAM_BE') {
-    headline = '🛡️ PARAMETER · Move Stop to Breakeven';
-    doNow = `Move stop from \`${oldS}\` to **\`${newS}\`** right now to eliminate downside risk.`;
+    headline = '🛡️ BREAKEVEN SECURED';
+    health = '🛡️ Risk-Free';
+    stopDisplay = `\`${oldS}\` ➜ **\`${newS}\`**`;
+    stopMoved = true;
   } else if (ev.kind === 'PARAM_TRAIL') {
-    headline = '📐 PARAMETER · Trailing Stop Raised';
-    doNow = `Raise trailing stop from \`${oldS}\` to **\`${newS}\`** (\`${rTxt}\` minimum locked).`;
+    headline = '📐 TRAILING STOP MOVED';
+    health = '💚 Protected';
+    stopDisplay = `\`${oldS}\` ➜ **\`${newS}\`**`;
+    stopMoved = true;
   } else if (ev.kind === 'PARAM_TP') {
-    headline = '🎚️ PARAMETER · Take Profit Modified';
-    doNow = `Update TP2 to **\`${fmtPx(ev.new_tp ?? ev.tp2, dec)}\`** (TP3 \`${fmtPx(ev.tp3, dec)}\`).`;
+    headline = '🎚️ TARGET UPDATED';
+    health = '🟢 Healthy';
   } else if (ev.kind === 'TP1') {
-    headline = `🎯 TP1 HIT · Bank ${p1Pct}% & Move SL to Breakeven`;
-    doNow = `Bank **${p1Pct}%** (\`${rTxt}\` locked). Move stop from \`${oldS}\` to **\`${fmtPx(ev.entry, dec)}\`**. Keep remaining ${100 - p1Pct}% active for TP2/TP3.`;
+    headline = `🎯 TP1 HIT · ${rTxt}`;
+    health = '🛡️ Risk-Free';
+    stopDisplay = `\`${oldS}\` ➜ **\`${entryPx}\`**`;
+    stopMoved = true;
   } else if (ev.kind === 'TP2') {
-    headline = `🥈 TP2 HIT · Bank ${p2Pct}% & Move SL to TP1`;
-    doNow = `TP2 (\`${fmtPx(ev.tp2, dec)}\`) reached (\`${rTxt}\` banked). Bank **${p2Pct}%**, raise SL to **\`${newS}\`** (TP1), and trail final **${remPct}%** toward TP3 (\`${fmtPx(ev.tp3, dec)}\`).`;
+    headline = `🥈 TP2 HIT · ${rTxt}`;
+    health = '💚 Protected';
+    stopDisplay = `\`${oldS}\` ➜ **\`${newS}\`**`;
+    stopMoved = true;
   } else if (ev.kind === 'TP3') {
-    headline = '👑 TP3 HIT · Full Runner Target Reached';
-    doNow = `Full target TP3 (\`${fmtPx(ev.tp3, dec)}\`) reached — final result **\`${rTxt}\`**. Trade complete.`;
+    headline = `🏆 TP3 HIT · ${rTxt}`;
+    health = '🏁 Closed';
   } else if (ev.kind === 'BE') {
-    headline = '🛡️ BREAKEVEN EXIT · Capital Protected';
-    doNow = `Price returned to entry (\`${fmtPx(ev.entry, dec)}\`). Final result **\`${rTxt}\`**.`;
+    headline = `⚖️ BREAKEVEN EXIT · ${rTxt}`;
+    health = '🏁 Closed';
   } else if (ev.kind === 'TRAIL_SL') {
-    headline = '📈 TRAILING STOP HIT · Runner Profit Locked';
-    doNow = `Profit-locked trailing stop triggered at \`${fmtPx(ev.price, dec)}\`. Final result **\`${rTxt}\`**.`;
+    headline = `📐 TRAILING STOP EXIT · ${rTxt}`;
+    health = '🏁 Closed';
   } else if (ev.kind === 'SL') {
-    headline = '🛑 STOP LOSS HIT · Trade Closed';
-    doNow = `Initial stop reached (\`${rTxt}\`). Risk stayed capped — wait for the next setup.`;
+    headline = `🛑 STOP EXIT · ${rTxt}`;
+    health = '🏁 Closed';
   } else if (ev.kind === 'INVALIDATED') {
-    headline = `⚠️ EARLY EXIT · Structure Invalidated (${rTxt})`;
-    doNow = ev.reason || `Momentum flipped and price closed across EMA21 at \`${fmtPx(ev.price, dec)}\`. Close manually.`;
+    headline = `⚠️ STRUCTURE EXIT · ${rTxt}`;
+    health = '🏁 Closed';
   } else if (ev.kind === 'TIME') {
-    headline = '⏱️ TIME EXPIRY · Horizon Reached';
-    doNow = `Horizon (${ev.horizon} bars) expired — close remaining position at \`${fmtPx(ev.price, dec)}\` (\`${rTxt}\`).`;
+    headline = `⏱️ TIME EXPIRY · ${rTxt}`;
+    health = '🏁 Closed';
   }
 
-  const statusTxt = ev.final ? `🏁 Closed · \`${rTxt}\`` : `🟢 Active · \`${rTxt}\` banked`;
+  const reachedBe = ev.stage >= 1 || ['PARAM_BE', 'PARAM_TRAIL', 'TP1', 'TP2', 'TP3', 'BE', 'TRAIL_SL'].includes(ev.kind);
+  const reachedLock = ev.stage >= 1 || ['PARAM_TRAIL', 'TP1', 'TP2', 'TP3', 'TRAIL_SL'].includes(ev.kind);
+  const reachedTrail = ev.stage >= 2 || ['PARAM_TRAIL', 'TP2', 'TP3', 'TRAIL_SL'].includes(ev.kind);
+  const stageIdx = ev.final ? 4 : reachedTrail ? 3 : reachedLock ? 2 : reachedBe ? 1 : 0;
+
+  if (ev.final) {
+    return [
+      `### ${headline} — ${dot} ${label} · ${ev.name} (\`${ev.symbol}\`)`,
+      `${health} · Bar \`${ev.bars}/${ev.horizon}\``,
+      '',
+      `> **Result:** **\`${rTxt}\`** · ${headline}  `,
+      `> **Path:** \`${entryPx}\` ➜ **\`${curPx}\`**  `,
+      `> **Final Stop:** ${stopDisplay} · **Mode:** \`${ev.regime_code || 'LIVE'}\``,
+      '',
+      `**Stage:** ${stageTrail(4)}  `,
+      `^(Trade settled)`,
+    ].join('\n');
+  }
+
   return [
-    `### ${headline}`,
+    `### ${headline} — ${dot} ${label} · ${ev.name} (\`${ev.symbol}\`)`,
+    `**\`${rTxt}\`** · ${health} · Bar \`${ev.bars}/${ev.horizon}\``,
     '',
-    `> **Do now:** ${doNow}`,
+    `> **Price:** \`${curPx}\` (\`${rTxt}\`) · Entry \`${entryPx}\`  `,
+    `> **${stopMoved ? 'Stop:' : 'Active Stop:'}** ${stopDisplay} · **Health:** ${health}  `,
+    `> **Progress:** Bar \`${ev.bars}/${ev.horizon}\` · **Mode:** \`${ev.regime_code || 'LIVE'}\``,
     '',
-    '| Entry | Current | Stop | Status | Progress |',
-    '|---:|---:|---:|---|---|',
-    `| \`${fmtPx(ev.entry, dec)}\` | \`${fmtPx(ev.price, dec)}\` | \`${newS}\` | ${statusTxt} | Bar ${ev.bars}/${ev.horizon} (${ev.bars * 5}m) |`,
+    `**Stage:** ${stageTrail(stageIdx)}  `,
+    `^(Live position update)`,
   ].join('\n');
 }
 
@@ -242,36 +368,26 @@ export function formatPulsePost(pulse: PulseItemDto): { title: string; body: str
     const st = d.stats;
     const open = d.open_trades ?? [];
     const netTxt = st ? `${st.total_r >= 0 ? '+' : ''}${st.total_r.toFixed(2)}R` : '+0.00R';
-    const title = `🌙 END-OF-DAY DESK RECAP · ${day} UTC · Net ${netTxt} · ${st?.n ?? 0} Closed Trades`;
+    const wr = st?.n ? Math.round(st.win_rate * 100) : 0;
+    const title = `🌙 EOD DESK RECAP · ${day} UTC · ${netTxt} · ${st?.n ?? 0} Closed`;
 
     const lines: string[] = [
-      `Session closed at \`00:00 UTC\` · \`${d.pulses_sent ?? 0}\` intraday pulses completed · Daily report counters reset cleanly for the new UTC trading day.`,
+      `### 🌙 ${day} UTC — Desk Summary`,
+      `Net **\`${netTxt}\`** · \`${st?.n ?? 0}\` Closed (${st?.wins ?? 0}W / ${st?.losses ?? 0}L / ${st?.breakevens ?? 0}BE)`,
       '',
-      '| Metric | Value | Metric | Value |',
-      '|---|---|---|---|',
-      `| **Day Net Result** | \`${netTxt}\` | **Closed Trades** | \`${st?.n ?? 0}\` (${st?.wins ?? 0}W / ${st?.losses ?? 0}L / ${st?.breakevens ?? 0}BE) |`,
-      `| **Win Rate / TP1** | \`${st?.n ? `${Math.round(st.win_rate * 100)}%` : '—'}\` / \`${st?.n ? `${Math.round(st.tp1_rate * 100)}%` : '—'}\` | **Profit Factor** | \`${st?.n ? fmtPf(st.profit_factor, st.profit_factor_inf) : '—'}\` |`,
-      `| **Max Intraday DD** | \`-${(st?.max_drawdown_r ?? 0).toFixed(2)}R\` | **Signals Sent / Filtered** | \`${d.signals_sent ?? 0}\` / \`${d.signals_filtered ?? 0}\` |`,
-      `| **Carried Overnight** | \`${open.length}\` open trades | **Daily Reset** | \`00:00 UTC\` |`,
-      '',
+      `> **Win / TP1 Rate:** \`${st?.n ? `${wr}%` : '—'}\` / \`${st?.n ? `${Math.round(st.tp1_rate * 100)}%` : '—'}\`  `,
+      `> **Profit Factor:** \`${st?.n ? fmtPf(st.profit_factor, st.profit_factor_inf) : '—'}\` · **Max DD:** \`-${(st?.max_drawdown_r ?? 0).toFixed(2)}R\`  `,
+      `> **Open Carried:** \`${open.length}\``,
     ];
-    if (st && st.by_regime.length) {
-      lines.push('### Attribution by Regime');
-      for (const b of st.by_regime.slice(0, 5)) {
-        lines.push(`- \`${b.label}\` · ${b.n} trades · Win \`${Math.round(b.win_rate * 100)}%\` · \`${b.total_r >= 0 ? '+' : ''}${b.total_r.toFixed(2)}R\``);
-      }
-      lines.push('');
-    }
     if (open.length) {
-      lines.push('### Positions Carried Overnight');
+      lines.push('', '**Open Positions**');
       for (const t of open.slice(0, 10)) {
+        const { dot, label } = actionBadge(t.direction);
         lines.push(
-          `- ${t.direction === 'LONG' ? '🟢 **LONG**' : '🔴 **SHORT**'} ${t.name} (\`${t.symbol}\`) · Entry \`${fmtPx(t.entry, t.decimals)}\` · Active SL \`${fmtPx(t.active_sl, t.decimals)}\` · Stage ${t.stage}`
+          `- ${dot} **${label}** \`${t.symbol}\` · Entry \`${fmtPx(t.entry, t.decimals)}\` · SL \`${fmtPx(t.active_sl, t.decimals)}\` · Stage ${t.stage}`
         );
       }
-      lines.push('');
     }
-    lines.push('---', '*Full 7-day & all-time ledger remains preserved inside the pinned Interactive Command Center and via `!stats`.*');
     return { title: title.slice(0, 295), body: lines.join('\n') };
   }
 
@@ -281,32 +397,25 @@ export function formatPulsePost(pulse: PulseItemDto): { title: string; body: str
   const b = d.breadth ?? { total: 0, bull_1h: 0, bear_1h: 0, sqz_fired: 0, sqz_on: 0 };
   const open = d.open_trades ?? [];
   const rows: SummaryRowDto[] = d.summaries ?? [];
-  const gainers = [...rows].sort((a, c) => c.change_1h_pct - a.change_1h_pct).slice(0, 3);
-  const losers = [...rows].sort((a, c) => a.change_1h_pct - c.change_1h_pct).slice(0, 3);
   const p12 = d.perf['12h'] ?? d.perf['3h'];
 
-  const title = `🌐 DERIV MARKET PULSE · 12-Hour Brief (${slot[0]}/${slot[1]}) · ${day} UTC · ${b.total} Symbols`;
+  const title = `🌐 MARKET PULSE (${slot[0]}/${slot[1]}) · ${day} UTC · ${b.total} Instruments`;
   const lines: string[] = [
-    `**${day} UTC** (resets daily at \`00:00 UTC\`) · **${b.total}** instruments tracked · **${open.length}** open trades`,
+    `### 🌐 ${day} UTC — Market Pulse`,
+    `🟢 **${b.bull_1h} Bull** · 🔴 **${b.bear_1h} Bear** · Open \`${open.length}\``,
     '',
-    '| Metric | Readout |',
-    '|---|---|',
-    `| **1H Macro Breadth** | 🟢 \`${b.bull_1h}\` Bullish · 🔴 \`${b.bear_1h}\` Bearish |`,
-    `| **Squeeze Radar** | ⚡ \`${b.sqz_fired}\` fired · ● \`${b.sqz_on}\` coiling |`,
-    `| **Closed (12h / Today)** | 12h \`${p12.n}\` (\`${p12.total_r >= 0 ? '+' : ''}${p12.total_r.toFixed(2)}R\`) · Today \`${d.perf.today.n}\` (\`${d.perf.today.total_r >= 0 ? '+' : ''}${d.perf.today.total_r.toFixed(2)}R\`) |`,
-    `| **1H Leaders** | ${gainers.map((g) => `\`${g.symbol}\` ${g.change_1h_pct >= 0 ? '+' : ''}${g.change_1h_pct.toFixed(2)}%`).join(' · ') || 'n/a'} |`,
-    `| **1H Decliners** | ${losers.map((l) => `\`${l.symbol}\` ${l.change_1h_pct >= 0 ? '+' : ''}${l.change_1h_pct.toFixed(2)}%`).join(' · ') || 'n/a'} |`,
-    '',
+    `> **12h Window:** \`${p12.n}\` (\`${p12.total_r >= 0 ? '+' : ''}${p12.total_r.toFixed(2)}R\`)  `,
+    `> **Today UTC:** \`${d.perf.today.n}\` (\`${d.perf.today.total_r >= 0 ? '+' : ''}${d.perf.today.total_r.toFixed(2)}R\`)`,
   ];
 
   if (open.length) {
-    lines.push(`### 🎯 Active Trades (${open.length})`);
+    lines.push('', `**Active Positions (${open.length})**`);
     for (const t of open.slice(0, 10)) {
+      const { dot, label } = actionBadge(t.direction);
       lines.push(
-        `- ${t.direction === 'LONG' ? '🟢 **LONG**' : '🔴 **SHORT**'} **${t.name}** (\`${t.symbol}\`) · Entry \`${fmtPx(t.entry, t.decimals)}\` · SL \`${fmtPx(t.active_sl, t.decimals)}\` · Stage ${t.stage} · Bar ${t.bars}/${t.horizon}`
+        `- ${dot} **${label}** \`${t.symbol}\` · Entry \`${fmtPx(t.entry, t.decimals)}\` · SL \`${fmtPx(t.active_sl, t.decimals)}\` · Bar ${t.bars}/${t.horizon}`
       );
     }
-    lines.push('');
   }
 
   const byChannel = new Map<string, SummaryRowDto[]>();
@@ -318,16 +427,13 @@ export function formatPulsePost(pulse: PulseItemDto): { title: string; body: str
   for (const ch of MARKET_CHANNELS) {
     const items = byChannel.get(ch.id);
     if (!items || !items.length) continue;
-    lines.push(`### ${ch.flairText} (${items.length})`);
-    lines.push('| Symbol | Price | 1H % | MTF (5m/15m/1H) | Status |');
-    lines.push('|---|---:|---:|---|---|');
+    lines.push('', `**${ch.flairText}** (${items.length})`);
     for (const s of items.slice(0, 12)) {
-      const arrows = `${biasArrow(s.bias_5m)}${biasArrow(s.bias_15m)}${biasArrow(s.bias_1h)}`;
+      const dots = `${biasDot(s.bias_5m)}${biasDot(s.bias_15m)}${biasDot(s.bias_1h)}`;
       lines.push(
-        `| \`${s.symbol}\` | \`${s.price_formatted}\` | \`${s.change_1h_pct >= 0 ? '+' : ''}${s.change_1h_pct.toFixed(2)}%\` | ${arrows} ${s.trend_label} | ${s.active_trade_status || s.progress_label} |`
+        `- \`${s.symbol}\` · \`${s.price_formatted}\` (\`${s.change_1h_pct >= 0 ? '+' : ''}${s.change_1h_pct.toFixed(2)}%\`) · ${dots} · ${s.active_trade_status || s.progress_label}`
       );
     }
-    lines.push('');
   }
 
   return { title: title.slice(0, 295), body: lines.join('\n').slice(0, 39000) };
@@ -335,36 +441,29 @@ export function formatPulsePost(pulse: PulseItemDto): { title: string; body: str
 
 export function formatChannelDirectoryBody(subredditName: string): string {
   const lines: string[] = [
-    `Welcome to **r/${subredditName} — Cerynaean Hind Trading Radar (Strategy v3 · 30m/1H Adaptive Regimes)**!`,
-    '',
-    'Just like our Slack workspace, every Deriv market class is organized into its own **dedicated Channel Section** below. Click any channel link to filter the feed exclusively to that market, or use the pinned **Interactive Command Center** post to switch channels live!',
+    `Welcome to **r/${subredditName} — Cerynaean Hind Trading Radar**!`,
     '',
     '### 📡 Dedicated Market Channels',
-    '',
-    '| Channel | Focus | Direct Feed Link |',
-    '|---|---|---|',
   ];
 
   for (const ch of MARKET_CHANNELS) {
     const q = encodeURIComponent(`flair:"${ch.flairText}"`);
     const url = `https://www.reddit.com/r/${subredditName}/search/?q=${q}&restrict_sr=1&sort=new`;
-    lines.push(`| **${ch.flairText}** | ${ch.description} | [Open ${ch.label} →](${url}) |`);
+    lines.push(`- **${ch.flairText}** — ${ch.description} · [Open ${ch.label}](${url})`);
   }
 
   lines.push(
     '',
     '### 🤖 Interactive Comment Commands',
-    'Reply on any post in this community with:',
-    '- `!scan <symbol>` — Live 30m/1H Strategy v3 technical read & blockers (e.g. `!scan EURUSD`, `!scan BTCUSD`)',
-    '- `!calc <symbol> <equity> [risk%]` — Exact position sizing & TP1/TP2/TP3 `$` projections (e.g. `!calc EURUSD 1000 1`)',
-    '- `!status` — Live Deriv stream health, active strategy engine & validated pair count',
-    '- `!open` — List all currently active tracked trades',
-    '- `!stats` — Live track record (24h / 7d / All-Time, Profit Factor, Max Drawdown)',
-    '- `!edges` — Symbols currently holding a validated net-of-cost walk-forward edge',
+    '- `!scan <symbol>` — Live technical read & blockers (e.g. `!scan EURUSD`)',
+    '- `!calc <symbol> <equity> [risk%]` — Exact position sizing & TP projections (e.g. `!calc EURUSD 1000 1`)',
+    '- `!status` — Live stream health & engine status',
+    '- `!open` — Active tracked trades',
+    '- `!stats` — Live track record (24h / 7d / All-Time)',
+    '- `!edges` — Validated net-of-cost walk-forward pairs',
     '- `!help` — Show all commands',
     '',
-    '---',
-    '*Automated decision-support & risk management radar powered by Strategy v3. Not financial advice.*'
+    '*Automated decision-support & risk management radar. Not financial advice.*'
   );
   return lines.join('\n');
 }
@@ -383,9 +482,8 @@ export function formatScanComment(scan: ScanResultDto): string {
     `### 🔎 Live ${stratName} Read · ${scan.name} (\`${scan.symbol}\`)`,
     `*${scan.class_label} · #${scan.channel_name} · Last closed ${scan.timeframe} bar ${fmtUtc(scan.epoch + scan.bar_seconds)}*`,
     '',
-    '| Close | Direction Hint | Squeeze | ATR14 | ADX / RSI | EMA Stack |',
-    '|---:|---|---|---:|---|---|',
-    `| \`${scan.price_formatted}\` | **${scan.direction_hint}** | \`${scan.squeeze}\` | \`${fmtPx(scan.atr, scan.decimals)}\` | \`${scan.adx ?? '—'}\` / \`${scan.rsi ?? '—'}\` | ${scan.ema_stack} |`,
+    `> **Close:** \`${scan.price_formatted}\` · **Bias:** **${scan.direction_hint}** · **Squeeze:** \`${scan.squeeze}\`  `,
+    `> **ATR14:** \`${fmtPx(scan.atr, scan.decimals)}\` · **ADX / RSI:** \`${scan.adx ?? '—'}\` / \`${scan.rsi ?? '—'}\` · ${scan.ema_stack}`,
     '',
     '**Timeframe Alignment:**',
     ...scan.views.map(
@@ -403,12 +501,9 @@ export function formatCalcComment(calc: CalcResultDto): string {
     `### 🧮 Position Sizing · ${calc.direction} ${calc.name} (\`${calc.symbol}\`)`,
     `*${calc.regime_label || 'Live Plan'} · Equity \`$${r.equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\` · Base \`${r.base_risk_pct.toFixed(2)}%\` × \`${r.size_mult.toFixed(2)}\` = \`${r.effective_risk_pct.toFixed(2)}%\`*`,
     '',
-    '| Metric | Value | Metric | Value |',
-    '|---|---:|---|---:|',
-    `| **Dollar Risk (1R)** | \`$${r.risk_amount.toFixed(2)}\` | **Position Size** | \`${r.units.toFixed(4)}\` units |`,
-    `| **Entry** | \`${fmtPx(r.entry, dec)}\` | **Stop Loss** | \`${fmtPx(r.sl, dec)}\` (${r.stop_pips.toFixed(1)} ${r.pip_unit}) |`,
-    `| **TP1 Potential** | \`+$${r.tp1_profit.toFixed(2)}\` | **TP2 Potential** | \`+$${r.tp2_profit.toFixed(2)}\` |`,
-    `| **TP3 Potential** | \`+$${r.tp3_profit.toFixed(2)}\` | **Stop Distance** | \`${fmtPx(r.stop_distance, dec)}\` |`,
+    `> **Dollar Risk (1R):** \`$${r.risk_amount.toFixed(2)}\` · **Size:** \`${r.units.toFixed(4)}\` units  `,
+    `> **Entry:** \`${fmtPx(r.entry, dec)}\` · **Stop:** \`${fmtPx(r.sl, dec)}\` (${r.stop_pips.toFixed(1)} ${r.pip_unit}, \`${fmtPx(r.stop_distance, dec)}\`)  `,
+    `> **TP1 / TP2 / TP3:** \`+$${r.tp1_profit.toFixed(2)}\` / \`+$${r.tp2_profit.toFixed(2)}\` / \`+$${r.tp3_profit.toFixed(2)}\``,
   ].join('\n');
 }
 
@@ -530,16 +625,13 @@ export function formatLifecycleDm(params: {
   const rPart = params.rLabel ? ` (${params.rLabel})` : '';
   const subject = `[r/${params.subredditName}] ${params.kindTag}${rPart} — ${params.title}`.slice(0, 100);
   const text = [
-    `**${params.kindTag}${rPart}** on **${params.title}**`,
+    `**${params.kindTag}${rPart}** · **${params.title}**`,
     '',
-    `👉 [Open live trade thread on r/${params.subredditName}](${url})`,
-    '',
-    '---',
+    `🔗 [Open live thread](${url})`,
     '',
     params.body.slice(0, 8000),
     '',
-    '---',
-    '*Reply `!unfollow` on the post to stop receiving alerts for this position.*',
+    '*Reply `!unfollow` on the post to mute alerts for this position.*',
   ].join('\n');
   return { subject, text };
 }
@@ -584,9 +676,15 @@ export function formatPushAlert(params: {
   const title = `${params.kindTag}${rPart} · ${params.title}`.slice(0, 100);
   const plainBody = params.body
     .replace(/^#{1,6}\s*/gm, '')
+    .replace(/^\|[\s|:-]+\|$/gm, '')
+    .replace(/^\|\s*(?:Level|Zone|Parameter|Position Health|Final Summary|Telemetry|Settlement|Desk Summary|Desk Pulse)\s*\|.*$/gim, '')
+    .replace(/[╭╮╰╯│├┤─━┿◉○▲▼▸✕🟥🟩▰▱▓░▒█◈◆╋▕▏◄►▶╱└]/g, ' ')
+    .replace(/\|/g, ' ')
     .replace(/[*_`>]/g, '')
     .replace(/\r?\n+/g, ' · ')
+    .replace(/(?:\s*·\s*){2,}/g, ' · ')
     .replace(/\s{2,}/g, ' ')
+    .replace(/^\s*·\s*|\s*·\s*$/g, '')
     .trim()
     .slice(0, 200);
   return {

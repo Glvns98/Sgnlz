@@ -85,6 +85,7 @@ class NotificationRouter:
         reddit_title: str,
         reddit_body: str,
         reddit_flair: str | None = None,
+        slack_color: str | None = None,
     ) -> tuple[SlackDeliveryResult, RedditDeliveryResult]:
         now = utc_now()
         self.dispatched_log.append(
@@ -96,6 +97,7 @@ class NotificationRouter:
                 slack_text,
                 channel=channel,
                 blocks=slack_blocks,
+                color=slack_color,
                 meta={"priority": AlertPriority.NOTICE.value, "trade_id": trade_id, "event": "opened"},
             )
         reddit_res = RedditDeliveryResult(ok=False)
@@ -122,6 +124,7 @@ class NotificationRouter:
         reddit_comment_body: str,
         label: str = "update",
         reply_broadcast: bool = False,
+        slack_color: str | None = None,
     ) -> tuple[SlackDeliveryResult, RedditDeliveryResult]:
         now = utc_now()
         if not self._can_send(dedupe_key, priority, now):
@@ -152,6 +155,7 @@ class NotificationRouter:
                 thread_ts=thread_ts,
                 reply_broadcast=reply_broadcast,
                 blocks=final_slack_blocks,
+                color=slack_color,
                 meta={"priority": priority.value, "trade_id": trade_id, "label": label},
             )
         reddit_res = RedditDeliveryResult(ok=False)

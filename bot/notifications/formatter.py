@@ -1,4 +1,14 @@
-"""Uniform, engaging, emoji-rich signal cards and threaded lifecycle comment formatters for Slack & Reddit."""
+"""Editorial typographic notification design system for Slack & Reddit.
+
+Design principles (shared across every surface):
+  * MOBILE-FIRST TEXT   - zero Markdown tables, zero Slack table blocks, zero ASCII art
+  * SINGLE DIRECTION    - LONG or SHORT only (never redundant BUY · LONG / SELL · SHORT)
+  * TIGHT RHYTHM        - compact framed quote blocks with hard line breaks, no sloppy gaps
+  * STAGE BREADCRUMB    - clean typographic progression: Entry › BE › Lock › Trail › Exit
+  * CHROMATIC SIDEBAR   - Slack attachment accent tracking direction & position health
+
+Only real engine values are rendered. Estimated targets are always labelled as estimates.
+"""
 
 from __future__ import annotations
 
@@ -9,9 +19,8 @@ from bot.config.settings import ManagementSettings, SymbolProfile
 from bot.core.enums import (
     ExitReason,
     ManagementAction,
-    MomentumTransition,
-    SqueezeState,
     TradeDirection,
+    TradeStage,
 )
 from bot.core.models import (
     ClosedTrade,
@@ -21,6 +30,29 @@ from bot.core.models import (
     TradeSignal,
 )
 from bot.deriv.discovery import normalize_symbol_description
+
+# ---------------------------------------------------------------------------
+# Chromatic Palette (Slack attachment sidebar)
+# ---------------------------------------------------------------------------
+COLOR_LONG = "#00D68F"
+COLOR_SHORT = "#FF4D6A"
+COLOR_RISK_FREE = "#00B4D8"
+COLOR_PROTECTED = "#10B981"
+COLOR_WATCH = "#F59E0B"
+COLOR_PRESSURE = "#F97316"
+COLOR_CRITICAL = "#EF4444"
+COLOR_WIN = "#F5B700"
+COLOR_SCRATCH = "#64748B"
+COLOR_LOSS = "#B83B5E"
+
+_HEALTH_COLORS = {
+    "💚 Protected": COLOR_PROTECTED,
+    "🛡️ Risk-Free": COLOR_RISK_FREE,
+    "🟢 Healthy": COLOR_LONG,
+    "🟡 Watch": COLOR_WATCH,
+    "🟠 Pressure": COLOR_PRESSURE,
+    "🔴 Critical": COLOR_CRITICAL,
+}
 
 
 def _symbol_label(symbol: str, description: str) -> str:
@@ -39,6 +71,7 @@ class TradeOpenedBundle:
     reddit_markdown: str
     slack_text: str
     slack_blocks: list[dict[str, Any]]
+    slack_color: str = COLOR_LONG
 
 
 @dataclass(frozen=True)
@@ -46,6 +79,7 @@ class CommentBundle:
     reddit_markdown: str
     slack_text: str
     slack_blocks: list[dict[str, Any]]
+    slack_color: str = COLOR_LONG
 
 
 def score_and_grade(confidence: float) -> tuple[int, str]:
@@ -74,19 +108,40 @@ def _grade_badge(grade: str) -> str:
     }.get(grade, f"🎯 {grade}")
 
 
-def _confidence_bar(score: int) -> str:
-    filled = max(0, min(10, round(score / 10)))
-    return f"{'🟩' * filled}{'⬜' * (10 - filled)} {score}/100"
+def _grade_tag_color(grade: str) -> str:
+    if grade in ("A+", "A"):
+        return "yellow"
+    if grade in ("B+", "B"):
+        return "orange"
+    if grade in ("C+", "C"):
+        return "purple"
+    return "gray"
 
 
-def _stars(score: int) -> str:
-    n = max(1, min(5, round(score / 20)))
-    return "⭐" * n + "☆" * (5 - n)
+# ---------------------------------------------------------------------------
+# Typographic & formatting primitives
+# ---------------------------------------------------------------------------
+def format_price(value: float) -> str:
+    abs_v = abs(value)
+    if abs_v >= 100.0:
+        return f"{value:,.2f}"
+    if abs_v >= 1.0:
+        return f"{value:,.4f}"
+    return f"{value:,.5f}"
 
 
-def _r_meter(r: float, cap: float = 2.0, width: int = 10) -> str:
-    filled = max(0, min(width, round(max(r, 0.0) / cap * width)))
-    return "▰" * filled + "▱" * (width - filled)
+def format_timeframe_code(sec: int | None) -> str:
+    if sec is None or sec <= 0:
+        return "N/A"
+    if sec < 3600:
+        return f"M{max(1, sec // 60)}"
+    if sec < 86400:
+        return f"H{max(1, sec // 3600)}"
+    return f"D{max(1, sec // 86400)}"
+
+
+def format_timeframe(sec: int | None) -> str:
+    return format_timeframe_code(sec)
 
 
 def _duration(minutes: int) -> str:
@@ -97,57 +152,14 @@ def _duration(minutes: int) -> str:
     return f"{h}h {m:02d}m"
 
 
-def _regime_badge(regime: str) -> str:
-    return {
-        "EXPANSION_TREND": "🚀 Expansion Trend",
-        "COMPRESSION": "🫧 Tight Squeeze Coil",
-        "MOMENTUM_EXHAUSTION": "🌙 Late-Cycle Momentum",
-        "CHOP": "🌊 Choppy Range",
-        "ABNORMAL_VOLATILITY": "⚡ Volatility Spike",
-        "WARMUP": "⏳ Warming Up",
-    }.get(regime, regime)
-
-
-def _bcolor_badge(bcolor: str | None) -> str:
-    return {
-        "lime": "🟢 Lime (Surging)",
-        "green": "🌿 Green (Cooling)",
-        "red": "🔴 Red (Surging Down)",
-        "maroon": "🍷 Maroon (Easing)",
-    }.get(str(bcolor), "⚪ Neutral")
-
-
-def _scolor_badge(scolor: str | None) -> str:
-    return {
-        "black": "⚫ Squeeze ON",
-        "gray": "⚪ Squeeze Released",
-        "blue": "🔵 Transition",
-    }.get(str(scolor), "⚪ Neutral")
-
-
-def format_price(value: float) -> str:
-    abs_v = abs(value)
-    if abs_v >= 100.0:
-        return f"{value:,.2f}"
-    if abs_v >= 1.0:
-        return f"{value:,.4f}"
-    return f"{value:,.5f}"
-
-
-def format_timeframe(sec: int | None) -> str:
-    if sec is None:
-        return "N/A"
-    if sec < 3600:
-        return f"{sec // 60}m"
-    if sec < 86400:
-        return f"{sec // 3600}H"
-    return f"{sec // 86400}D"
-
-
-def _dir_meta(direction: TradeDirection) -> tuple[str, str]:
+def _action_meta(direction: TradeDirection) -> tuple[str, str]:
     if direction == TradeDirection.BUY:
         return "🟢", "LONG"
     return "🔴", "SHORT"
+
+
+def _direction_color(direction: TradeDirection) -> str:
+    return COLOR_LONG if direction == TradeDirection.BUY else COLOR_SHORT
 
 
 def _price_at_r(entry: float, risk_dist: float, direction: TradeDirection, r_mult: float) -> float:
@@ -155,10 +167,78 @@ def _price_at_r(entry: float, risk_dist: float, direction: TradeDirection, r_mul
     return (entry + offset) if direction == TradeDirection.BUY else (entry - offset)
 
 
-def _offset_str(price: float, entry: float) -> str:
-    diff = price - entry
-    sign = "+" if diff >= 0 else "-"
-    return f"{sign}{format_price(abs(diff))}"
+def _move_pct_str(price: float, entry: float) -> str:
+    if entry <= 0.0:
+        return "—"
+    pct = ((price - entry) / entry) * 100.0
+    return f"{pct:+.2f}%"
+
+
+def _stage_trail(stage_idx: int, *, reddit: bool = True) -> str:
+    stages = ("Entry", "BE", "Lock", "Trail", "Exit")
+    idx = max(0, min(len(stages) - 1, stage_idx))
+    wrap = "**" if reddit else "*"
+    return " › ".join(f"{wrap}{s}{wrap}" if i == idx else s for i, s in enumerate(stages))
+
+
+# ---------------------------------------------------------------------------
+# Slack Block Kit rich_text helpers
+# ---------------------------------------------------------------------------
+def _rt_text(text: str, *, bold: bool = False, italic: bool = False, code: bool = False) -> dict[str, Any]:
+    node: dict[str, Any] = {"type": "text", "text": text}
+    style: dict[str, bool] = {}
+    if bold:
+        style["bold"] = True
+    if italic:
+        style["italic"] = True
+    if code:
+        style["code"] = True
+    if style:
+        node["style"] = style
+    return node
+
+
+def _rt_tag(text: str, color: str, *, bold: bool = False) -> dict[str, Any]:
+    node: dict[str, Any] = {"type": "tag", "text": text, "color": color}
+    if bold:
+        node["style"] = {"bold": True}
+    return node
+
+
+def _health_tag_meta(health: str) -> tuple[str, str]:
+    """Return (clean_label, slack_tag_color) for a health badge."""
+    if "Protected" in health:
+        return "Protected", "green"
+    if "Risk-Free" in health:
+        return "Risk-Free", "blue"
+    if "Healthy" in health:
+        return "Healthy", "green"
+    if "Watch" in health:
+        return "Watch", "yellow"
+    if "Pressure" in health:
+        return "Pressure", "orange"
+    return "Critical", "red"
+
+
+def _position_health_badge(
+    unrealized_r: float,
+    locked_r: float,
+    *,
+    warning_kind: str | None = None,
+) -> str:
+    if warning_kind in ("DANGER_ZONE", "EXIT_WARNING") or unrealized_r <= -0.75:
+        return "🔴 Critical"
+    if warning_kind in ("DRAWDOWN_WARNING", "REVERSAL_WARNING") or unrealized_r <= -0.50:
+        return "🟠 Pressure"
+    if locked_r > 0.05:
+        return "💚 Protected"
+    if locked_r >= 0.0:
+        return "🛡️ Risk-Free"
+    if warning_kind == "MOMENTUM_WEAKENING":
+        return "🟡 Watch"
+    if unrealized_r >= 0.25:
+        return "🟢 Healthy"
+    return "🟡 Watch"
 
 
 def _next_milestone(position: Position, management_cfg: ManagementSettings) -> str:
@@ -166,52 +246,27 @@ def _next_milestone(position: Position, management_cfg: ManagementSettings) -> s
     entry = position.entry_price
     dist = position.initial_risk_distance
     direction = position.direction
-
-    if r < management_cfg.breakeven_trigger_r:
-        trig = management_cfg.breakeven_trigger_r
-        px = format_price(_price_at_r(entry, dist, direction, trig))
-        return f"🔐 Breakeven at `{px}` (+{trig:.2f}R)"
-    if r < management_cfg.profit_lock_trigger_r:
-        trig = management_cfg.profit_lock_trigger_r
-        px = format_price(_price_at_r(entry, dist, direction, trig))
-        return f"🔒 Profit Lock at `{px}` (+{trig:.2f}R)"
-    if r < management_cfg.strong_profit_trigger_r:
-        trig = management_cfg.strong_profit_trigger_r
-        px = format_price(_price_at_r(entry, dist, direction, trig))
-        return f"📐 Dynamic Trail at `{px}` (+{trig:.2f}R)"
-    if r < management_cfg.runner_trigger_r:
-        trig = management_cfg.runner_trigger_r
-        px = format_price(_price_at_r(entry, dist, direction, trig))
-        return f"🚀 Runner at `{px}` (+{trig:.2f}R)"
-    return "🏃 Runner mode: trailing dynamically"
+    if dist <= 0:
+        return "Active"
+    steps = (
+        (management_cfg.breakeven_trigger_r, "BE"),
+        (management_cfg.profit_lock_trigger_r, "Lock"),
+        (management_cfg.strong_profit_trigger_r, "Trail"),
+        (management_cfg.runner_trigger_r, "Runner"),
+    )
+    for trig, label in steps:
+        if r < trig:
+            px = format_price(_price_at_r(entry, dist, direction, trig))
+            return f"{label} `{px}` (+{trig:.2f}R)"
+    return "Trailing runner"
 
 
-_ACTION_META: dict[ManagementAction, tuple[str, str, str]] = {
-    ManagementAction.MOVE_TO_BREAKEVEN: (
-        "🛡️",
-        "BREAKEVEN SECURED",
-        "Risk is off the table: stop moved to entry. 🙌",
-    ),
-    ManagementAction.LOCK_PROFIT: (
-        "🔒",
-        "PROFIT LOCKED",
-        "Minimum `{locked:+.2f}R` is now protected, whatever happens next. 💰",
-    ),
-    ManagementAction.TRAIL: (
-        "📐",
-        "TRAILING STOP MOVED",
-        "Momentum is still in control. Riding the wave while locking `{locked:+.2f}R`. 🌊",
-    ),
-    ManagementAction.TIGHTEN_STOP: (
-        "⚡",
-        "STOP TIGHTENED",
-        "Momentum is softening, so protection was tightened to guard capital. 🛡️",
-    ),
-    ManagementAction.REDUCE: (
-        "✂️",
-        "PARTIAL TAKEN",
-        "Trimmed `{pct:.0f}%` of exposure to bank progress. The rest stays on. 💵",
-    ),
+_ACTION_META: dict[ManagementAction, tuple[str, str]] = {
+    ManagementAction.MOVE_TO_BREAKEVEN: ("🛡️", "BREAKEVEN SECURED"),
+    ManagementAction.LOCK_PROFIT: ("🔒", "PROFIT LOCKED"),
+    ManagementAction.TRAIL: ("📐", "TRAILING STOP MOVED"),
+    ManagementAction.TIGHTEN_STOP: ("⚡", "STOP TIGHTENED"),
+    ManagementAction.REDUCE: ("✂️", "PARTIAL TAKEN"),
 }
 
 _EXIT_LABEL: dict[ExitReason, str] = {
@@ -219,79 +274,38 @@ _EXIT_LABEL: dict[ExitReason, str] = {
     ExitReason.PROFIT_LOCK_STOP: "🔒 Profit-lock stop hit",
     ExitReason.BREAKEVEN_STOP: "🛡️ Breakeven stop hit",
     ExitReason.STOP_LOSS: "🛑 Initial stop hit",
-    ExitReason.MOMENTUM_DETERIORATION: "📉 Momentum faded, exited early",
-    ExitReason.THESIS_INVALIDATION: "⚠️ Thesis invalidated",
-    ExitReason.TIME_STAGNATION: "⏱️ Went nowhere, capital freed",
-    ExitReason.ABNORMAL_REGIME: "🚨 Volatility spike exit",
-    ExitReason.HARD_INVALIDATION: "🚨 Emergency exit",
+    ExitReason.MOMENTUM_DETERIORATION: "📉 Momentum exit",
+    ExitReason.THESIS_INVALIDATION: "⚠️ Structure invalidated",
+    ExitReason.TIME_STAGNATION: "⏱️ Time expiry",
+    ExitReason.ABNORMAL_REGIME: "🚨 Volatility exit",
+    ExitReason.HARD_INVALIDATION: "🚨 Hard invalidation",
     ExitReason.TAKE_PROFIT: "🎯 Target reached",
 }
 
 
-def _confluence_checks(
-    direction: TradeDirection,
-    state: MarketStateSnapshot,
-    signal: TradeSignal,
-) -> tuple[list[str], list[str]]:
-    is_buy = direction == TradeDirection.BUY
-    passed: list[str] = []
-    missed: list[str] = []
-
-    checks = [
-        (
-            "Squeeze Expansion Active (⚪ Gray Cross)",
-            state.squeeze.sqz_fired or state.squeeze_state == SqueezeState.SQUEEZE_OFF,
-        ),
-        (
-            "Early Trend Trigger Fired (🔥 Fire / ⚡ Flip / 🔁 Bounce)",
-            any(
-                r in signal.reasons
-                for r in (
-                    "squeeze_fire_early_entry",
-                    "zero_line_flip_early_entry",
-                    "zero_line_bounce_resumption",
-                    "squeeze_release_bar",
-                )
-            ),
-        ),
-        (
-            "Momentum Accelerating (🟩 Lime / 🟥 Red)",
-            (
-                is_buy
-                and (
-                    state.squeeze.bcolor == "lime"
-                    or state.has_transition(MomentumTransition.BULLISH_ACCELERATION)
-                )
-            )
-            or (
-                (not is_buy)
-                and (
-                    state.squeeze.bcolor == "red"
-                    or state.has_transition(MomentumTransition.BEARISH_ACCELERATION)
-                )
-            ),
-        ),
-        (
-            "Trigger Candle Confirms Direction",
-            state.structure_bullish_confirmed if is_buy else state.structure_bearish_confirmed,
-        ),
-        (
-            "Fresh Unexhausted Move (No Late Chasing)",
-            state.accel_run_bars <= 2,
-        ),
-        (
-            "Clean Volatility & Structural Stop",
-            state.regime.value != "ABNORMAL_VOLATILITY" and signal.confidence >= 0.58,
-        ),
-    ]
-    for label, ok in checks:
-        if ok:
-            passed.append(label)
-        else:
-            missed.append(label)
-    return passed, missed
+def _ladder_rows(
+    entry: float,
+    sl: float,
+    targets: list[tuple[str, float, float]],
+) -> list[tuple[str, float, str]]:
+    rows: list[tuple[str, float, str]] = [("ENTRY", entry, "0.0R"), ("STOP", sl, "-1.0R")]
+    for label, price, r in targets:
+        rows.append((label, price, f"+{r:.1f}R"))
+    rows.sort(key=lambda row: row[1], reverse=True)
+    return rows
 
 
+_TARGET_ROLE = {
+    "TP3": "Runner",
+    "TP2": "Trail",
+    "TP1": "Lock",
+    "TARGET": "Fixed",
+}
+
+
+# ---------------------------------------------------------------------------
+# New signal / position opened
+# ---------------------------------------------------------------------------
 def build_trade_opened_bundle(
     position: Position,
     signal: TradeSignal,
@@ -301,174 +315,186 @@ def build_trade_opened_bundle(
     risk_pct: float,
     symbol_history_trades: list[ClosedTrade] | None = None,
 ) -> TradeOpenedBundle:
-    emoji, dir_label = _dir_meta(position.direction)
+    del market_state, risk_pct, symbol_history_trades
+    emoji, dir_label = _action_meta(position.direction)
     desc = normalize_symbol_description(position.symbol, symbol_cfg.description or position.symbol)
+    tf_code = format_timeframe_code(symbol_cfg.primary_timeframe)
+    utc_str = position.opened_at.strftime("%H:%M UTC")
+
+    has_strength = signal.confidence > 0.0
     score, grade = score_and_grade(signal.confidence)
     grade_badge = _grade_badge(grade)
-    stars = _stars(score)
-    regime_badge = _regime_badge(market_state.regime.value)
-    tf_label = format_timeframe(symbol_cfg.primary_timeframe)
-    utc_str = position.opened_at.strftime("%H:%M UTC")
-    risk_dist = position.initial_risk_distance
+
     entry = position.entry_price
     sl = position.initial_stop
-    sl_pct = (risk_dist / max(entry, 1e-9)) * 100.0
+    risk_dist = position.initial_risk_distance
 
-    be_px = _price_at_r(entry, risk_dist, position.direction, management_cfg.breakeven_trigger_r)
-    lock_px = _price_at_r(entry, risk_dist, position.direction, management_cfg.profit_lock_trigger_r)
-    trail_px = _price_at_r(entry, risk_dist, position.direction, management_cfg.strong_profit_trigger_r)
-    runner_px = _price_at_r(entry, risk_dist, position.direction, management_cfg.runner_trigger_r)
+    targets: list[tuple[str, float, float]] = []
+    estimated = False
+    tp_px: float | None = None
+    rr_val: float | None = None
+    if risk_dist > 0:
+        if position.take_profit is not None:
+            rr_val = abs(position.take_profit - entry) / risk_dist
+            tp_px = position.take_profit
+            targets.append(("TARGET", tp_px, rr_val))
+        else:
+            estimated = True
+            for label, r_mult in (
+                ("TP1", management_cfg.profit_lock_trigger_r),
+                ("TP2", management_cfg.strong_profit_trigger_r),
+                ("TP3", management_cfg.runner_trigger_r),
+            ):
+                targets.append((label, _price_at_r(entry, risk_dist, position.direction, r_mult), r_mult))
+            tp_px = targets[-1][1]
+            rr_val = management_cfg.runner_trigger_r
 
-    title = f"{emoji} {dir_label} · {desc} ({position.symbol}) · {grade_badge} · {score}/100"
+    title = (
+        f"{emoji} {dir_label} · {desc} ({position.symbol}) · {tf_code}"
+        + (f" · {grade_badge}" if has_strength else "")
+    )[:295]
 
-    passed, missed = _confluence_checks(position.direction, market_state, signal)
-    total_checks = len(passed) + len(missed)
+    rows = _ladder_rows(entry, sl, targets)
+    rr_txt = f"1:{rr_val:.1f}" if rr_val is not None else ""
+    est_note = "Est. targets · exits managed dynamically" if estimated else "Fixed target"
+    entry_px = format_price(entry)
 
-    hist = [
-        t
-        for t in (symbol_history_trades or [])
-        if t.symbol == position.symbol and t.direction == position.direction
-    ]
-    if hist:
-        wins = sum(1 for t in hist if t.r_multiple > 0)
-        wr = (wins / len(hist)) * 100.0
-        avg_r = sum(t.r_multiple for t in hist) / len(hist)
-        edge_badge = "✅ Validated Edge" if (len(hist) >= 5 and avg_r > 0) else "🌱 Early Sample"
-        track_line = f"{len(hist)} trades | Win {wr:.0f}% | Avg {avg_r:+.2f}R | {edge_badge}"
+    # ---- Reddit (Tight editorial Markdown, zero tables, zero ASCII) ----
+    meta_pills = [f"`{tf_code}`"]
+    if has_strength:
+        meta_pills.append(f"**{grade_badge}** `{score}/100`")
+    if rr_txt:
+        meta_pills.append(f"**R:R `{rr_txt}`**")
+    meta_pills.append(utc_str)
+
+    if targets:
+        quote_hdr = "**Targets (Est.)**" if estimated else "**Fixed Target**"
     else:
-        track_line = f"First recorded {tf_label} setup for this pair/direction"
+        quote_hdr = "**Trade Plan**"
 
-    snap = market_state.squeeze
-    sqz_desc = (
-        f"💥 Fired ({snap.squeeze_bars} bars coiled)"
-        if snap.sqz_fired
-        else f"{market_state.squeeze_state.value.replace('_', ' ').title()} (BB/KC {snap.bb_kc_ratio:.2f})"
-    )
-    bcolor_txt = _bcolor_badge(snap.bcolor)
-    scolor_txt = _scolor_badge(snap.scolor)
-    setup_label = (
-        f"💥 {tf_label} Squeeze Breakout"
-        if signal.signal_type.value == "NEW_OPPORTUNITY"
-        else f"🚀 {tf_label} Momentum Continuation"
-    )
+    quote_lines = [f"> {quote_hdr}  "]
+    for idx, (label, price, r_str) in enumerate(rows):
+        px_str = format_price(price)
+        pct_str = _move_pct_str(price, entry)
+        suffix = "  " if idx < len(rows) - 1 else ""
+        if label == "ENTRY":
+            quote_lines.append(f"> **📍 ENTRY · `{px_str}`** · Market{suffix}")
+        elif label == "STOP":
+            quote_lines.append(f"> 🛑 **STOP** · `{px_str}` · `{r_str}` ({pct_str}){suffix}")
+        else:
+            quote_lines.append(f"> 🎯 **{label}** · `{px_str}` · `{r_str}` ({pct_str}){suffix}")
 
-    ladder_plain_lines = [
-        f"🔐 *Breakeven* (+{management_cfg.breakeven_trigger_r:.2f}R) ➜ `{format_price(be_px)}` · Move stop to entry (+{management_cfg.breakeven_buffer_r:.2f}R)",
-        f"🔒 *Profit Lock* (+{management_cfg.profit_lock_trigger_r:.2f}R) ➜ `{format_price(lock_px)}` · Lock +{management_cfg.profit_lock_floor_r:.2f}R floor",
-        f"📐 *Dynamic Trail* (+{management_cfg.strong_profit_trigger_r:.2f}R) ➜ `{format_price(trail_px)}` · Trail momentum wave",
-        f"🚀 *Runner Mode* (+{management_cfg.runner_trigger_r:.2f}R) ➜ `{format_price(runner_px)}` · Let trend run free",
+    reddit_lines = [
+        f"### {emoji} {dir_label} — {_symbol_label(position.symbol, symbol_cfg.description or position.symbol)}",
+        " · ".join(meta_pills),
+        "",
+        "\n".join(quote_lines),
+        "",
+        f"**Stage:** {_stage_trail(0, reddit=True)}  ",
+        f"^({est_note} · Live updates follow in this thread · ID: {position.trade_id})",
     ]
-    ladder_slack = "\n".join(ladder_plain_lines)
-    ladder_reddit = "\n".join(line.replace("*", "**") for line in ladder_plain_lines)
+    reddit_md = "\n".join(reddit_lines)
 
-    why_lines_slack = [f"✅ {item}" for item in passed[:4]]
-    if not why_lines_slack:
-        why_lines_slack = [f"✅ Aligned {tf_label} Squeeze momentum"]
-    why_lines_reddit = "\n".join(f"- {line}" for line in why_lines_slack)
+    # ---- Slack (Clean Block Kit rich_text + colored tags + quote rail) ----
+    header_plain = f"{dir_label} · {desc} ({position.symbol})"[:148]
+    ribbon_elems: list[dict[str, Any]] = [
+        _rt_tag(dir_label, "green" if position.direction == TradeDirection.BUY else "red", bold=True),
+        _rt_text(" "),
+        _rt_tag(tf_code, "blue", bold=True),
+    ]
+    if has_strength:
+        ribbon_elems.extend([_rt_text(" "), _rt_tag(f"{grade} · {score}/100", _grade_tag_color(grade), bold=True)])
+    if rr_txt:
+        ribbon_elems.extend([_rt_text(" "), _rt_tag(f"R:R {rr_txt}", "indigo")])
+    if targets:
+        ribbon_elems.extend(
+            [
+                _rt_text(" "),
+                _rt_tag("Est. Targets" if estimated else "Fixed Target", "gray"),
+            ]
+        )
+    ribbon_elems.append(_rt_text(f"  {utc_str}", italic=True))
 
-    header_plain = f"{emoji} {dir_label}  ·  {desc} ({position.symbol})  ·  {tf_label} Scalp"[:148]
-    squeeze_summary = (
-        f"{scolor_txt}  ·  {bcolor_txt}  ·  `val` `{snap.val:+.4f}`  ·  "
-        f"Strength `{snap.momentum_strength:.2f}`  ·  {sqz_desc}"
-    )
+    quote_elems: list[dict[str, Any]] = []
+    for idx, (label, price, r_str) in enumerate(rows):
+        if idx > 0:
+            quote_elems.append(_rt_text("\n"))
+        px_str = format_price(price)
+        pct_str = _move_pct_str(price, entry)
+        if label == "ENTRY":
+            quote_elems.extend(
+                [
+                    _rt_tag("ENTRY", "blue", bold=True),
+                    _rt_text(" "),
+                    _rt_text(px_str, bold=True, code=True),
+                    _rt_text("  Market"),
+                ]
+            )
+        elif label == "STOP":
+            quote_elems.extend(
+                [
+                    _rt_tag("STOP", "red", bold=True),
+                    _rt_text(" "),
+                    _rt_text(px_str, bold=True, code=True),
+                    _rt_text(f"  -1.0R · {pct_str}"),
+                ]
+            )
+        else:
+            is_top = label in ("TP3", "TARGET")
+            role = _TARGET_ROLE.get(label, "Target")
+            quote_elems.extend(
+                [
+                    _rt_tag(label, "green", bold=is_top),
+                    _rt_text(" "),
+                    _rt_text(px_str, bold=True, code=True),
+                    _rt_text(f"  {r_str} · {pct_str} · {role}"),
+                ]
+            )
 
-    reddit_md = (
-        f"## {emoji} {dir_label} · {desc} (`{position.symbol}`)\n"
-        f"🏷️ `{position.symbol}` · ⚡ `{tf_label} Scalp` · {symbol_cfg.reddit_flair} · ⏰ {utc_str} · 🆔 `{position.trade_id}`\n\n"
-        f"**{grade_badge} {stars} · {score}/100** · {regime_badge} · {setup_label}\n\n"
-        "---\n\n"
-        "### 🎯 Scalp Execution Plan\n\n"
-        f"- 📍 **Entry:** `{format_price(entry)}`\n"
-        f"- 🛡️ **Stop Loss:** `{format_price(sl)}` ({sl_pct:.2f}% risk width)\n"
-        f"- ⚖️ **Position Risk:** `{risk_pct * 100:.2f}%` equity\n"
-        f"- ⏱️ **Timeframe & Monitor:** `{tf_label}` pure squeeze · Monitored live until close\n\n"
-        "### 🪜 Profit & Protection Ladder\n\n"
-        f"{ladder_reddit}\n\n"
-        f"### ⚡ {tf_label} Scalp Readout ({len(passed)}/{total_checks} checks)\n\n"
-        f"{squeeze_summary}\n\n"
-        f"{why_lines_reddit}\n\n"
-        f"📒 **Track Record:** {track_line}\n\n"
-        "---\n\n"
-        "💬 *Follow this post: I monitor this scalp continuously until close and broadcast updates on key moves (🛡️ BE · 🔒 Lock · 📐 Trail · ⚡ Tighten · ⚠️ Risk · ✂️ Trim · 🏁 Exit).* ⚠️ *Not financial advice.*"
-    )
-
-    slack_blocks: list[dict[str, Any]] = [
+    blocks: list[dict[str, Any]] = [
         {"type": "header", "text": {"type": "plain_text", "text": header_plain, "emoji": True}},
+        {
+            "type": "rich_text",
+            "elements": [
+                {"type": "rich_text_section", "elements": ribbon_elems},
+                {"type": "rich_text_quote", "elements": quote_elems},
+            ],
+        },
         {
             "type": "context",
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": (
-                        f"🏷️ `{position.symbol}`  ·  ⚡ `{tf_label} Scalp`  ·  {symbol_cfg.reddit_flair}  ·  "
-                        f"⏰ {utc_str}  ·  🆔 `{position.trade_id}`"
-                    ),
+                    "text": f"{_stage_trail(0, reddit=False)} · Live updates in thread · {symbol_cfg.reddit_flair} · ID: `{position.trade_id}`",
                 }
             ],
         },
-        {
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": f"{grade_badge}  {stars}  ·  *{score}/100*\n{regime_badge}  ·  {setup_label}"[:2900],
-            },
-        },
-        {"type": "divider"},
-        {
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": "*🎯 SCALP EXECUTION PLAN*"},
-            "fields": [
-                {"type": "mrkdwn", "text": f"*📍 Entry*\n`{format_price(entry)}`"},
-                {"type": "mrkdwn", "text": f"*🛡️ Stop Loss*\n`{format_price(sl)}` ({sl_pct:.2f}%)"},
-                {"type": "mrkdwn", "text": f"*⚖️ Risk*\n`{risk_pct * 100:.2f}%` equity"},
-                {"type": "mrkdwn", "text": f"*⏱️ Monitor*\n`{tf_label}` · Live until close"},
-            ],
-        },
-        {
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": f"*🪜 PROFIT & PROTECTION LADDER*\n{ladder_slack}"[:2900],
-            },
-        },
-        {"type": "divider"},
-        {
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": (
-                    f"*⚡ {tf_label} SCALP READOUT*  ({len(passed)}/{total_checks} checks)\n"
-                    f"{squeeze_summary}\n" + "\n".join(why_lines_slack)
-                )[:2900],
-            },
-        },
-        {
-            "type": "context",
-            "elements": [
-                {
-                    "type": "mrkdwn",
-                    "text": "💬 *Follow this thread*: monitored live until close · broadcasts on 🛡️ BE · 🔒 Lock · 📐 Trail · ⚡ Tighten · ⚠️ Risk · ✂️ Trim · 🏁 Exit",
-                },
-                {
-                    "type": "mrkdwn",
-                    "text": f"📒 {track_line}  ·  ⚠️ Not financial advice",
-                },
-            ],
-        },
     ]
 
-    slack_text = (
-        f"{emoji} {dir_label} · {desc} ({position.symbol}) ({tf_label} Scalp) · {grade_badge} · "
-        f"Entry {format_price(entry)} · SL {format_price(sl)}"
-    )
+    slack_parts = [
+        f"{emoji} {dir_label}",
+        f"{desc} ({position.symbol})",
+        tf_code,
+        f"Entry {entry_px}",
+        f"SL {format_price(sl)}",
+    ]
+    if tp_px is not None and rr_txt:
+        slack_parts.append(f"{'Est. TP' if estimated else 'TP'} {format_price(tp_px)} ({rr_txt})")
+    if has_strength:
+        slack_parts.append(f"{grade_badge} ({score}/100)")
+
     return TradeOpenedBundle(
         title=title,
         reddit_markdown=reddit_md,
-        slack_text=slack_text,
-        slack_blocks=slack_blocks,
+        slack_text=" · ".join(slack_parts),
+        slack_blocks=blocks,
+        slack_color=_direction_color(position.direction),
     )
 
 
+# ---------------------------------------------------------------------------
+# Thread: management updates
+# ---------------------------------------------------------------------------
 def build_management_comment_bundle(
     position: Position,
     event: ManagementEvent,
@@ -477,8 +503,9 @@ def build_management_comment_bundle(
     prev_stop: float,
     management_cfg: ManagementSettings | None = None,
 ) -> CommentBundle:
+    del market_state
     cfg = management_cfg or ManagementSettings()
-    emoji, dir_label = _dir_meta(position.direction)
+    emoji, dir_label = _action_meta(position.direction)
     action = event.decision.action
     new_stop = (
         event.decision.new_stop_price
@@ -489,77 +516,102 @@ def build_management_comment_bundle(
     cur = event.unrealized_r
     tf_min = max(1, symbol_cfg.primary_timeframe // 60)
     dur_str = _duration(position.bars_held * tf_min)
-    meter = _r_meter(cur)
+    health = _position_health_badge(cur, locked)
+    health_plain, health_color = _health_tag_meta(health)
     next_str = _next_milestone(position, cfg)
+    icon, action_title = _ACTION_META.get(action, ("🔄", action.value))
 
-    icon, action_title, note_tpl = _ACTION_META.get(
-        action,
-        ("🔄", action.value, "Position stage updated to `{stage}`."),
-    )
-    note = note_tpl.format(
-        locked=locked,
-        pct=event.decision.reduce_fraction * 100.0,
-        stage=event.stage_after.value,
-    )
+    reached_be = locked >= -1e-9
+    reached_lock = locked >= cfg.profit_lock_floor_r * 0.99
+    reached_trail = position.stage == TradeStage.TRAILING or action == ManagementAction.TRAIL
+    stage_idx = 3 if reached_trail else (2 if reached_lock else (1 if reached_be else 0))
 
     old_px = format_price(prev_stop)
     new_px = format_price(new_stop)
     entry_px = format_price(position.entry_price)
     cur_px = format_price(event.current_price)
+    desc = normalize_symbol_description(position.symbol, symbol_cfg.description)
     sym_md = _symbol_label(position.symbol, symbol_cfg.description)
     sym_plain = _symbol_plain(position.symbol, symbol_cfg.description)
 
-    reddit_md = (
-        f"### {icon} {action_title} · {emoji} {dir_label} · {sym_md}\n"
-        f"`{meter}` **{cur:+.2f}R**\n\n"
-        f"> 💡 {note}\n\n"
-        f"- 📍 **Entry:** `{entry_px}`  ·  💹 **Now:** `{cur_px}` (`{cur:+.2f}R`)\n"
-        f"- 🛡️ **Stop Protection:** `{old_px}` ➜ `{new_px}`  ·  💰 **Locked:** `{locked:+.2f}R`\n"
-        f"- ⏱️ **Elapsed:** {dur_str}  ·  📈 **Peak:** `{event.mfe_r:+.2f}R`  ·  🎯 **Next:** {next_str}"
+    # ---- Reddit (Tight organized quote card) ----
+    reddit_lines = [
+        f"### {icon} {action_title} — {emoji} {dir_label} · {sym_md}",
+        f"**`{cur:+.2f}R`** · {health} · `{dur_str}`",
+        "",
+        f"> **Price:** `{cur_px}` (`{cur:+.2f}R`) · Entry `{entry_px}`  ",
+        f"> **Stop:** `{old_px}` ➜ **`{new_px}`** · Locked **`{locked:+.2f}R`**  ",
+        f"> **Peak:** `{event.mfe_r:+.2f}R` · **Next:** {next_str}",
+        "",
+        f"**Stage:** {_stage_trail(stage_idx, reddit=True)}  ",
+        f"^(Live position update · ID: {position.trade_id})",
+    ]
+    reddit_md = "\n".join(reddit_lines)
+
+    # ---- Slack (Clean rich_text tags + quote block) ----
+    action_tag_color = (
+        "blue"
+        if action == ManagementAction.MOVE_TO_BREAKEVEN
+        else ("orange" if action in (ManagementAction.TIGHTEN_STOP, ManagementAction.REDUCE) else "green")
     )
+    pnl_tag_color = "green" if cur >= 0 else "orange"
+
+    title_section = [
+        _rt_tag(f"{icon} {action_title}", action_tag_color, bold=True),
+        _rt_text(f"  {dir_label} · ", bold=True),
+        _rt_text(f"{desc} " if desc.upper() != position.symbol.upper() else ""),
+        _rt_text(position.symbol, code=True),
+        _rt_text(" "),
+        _rt_tag(f"{cur:+.2f}R", pnl_tag_color, bold=True),
+        _rt_text(" "),
+        _rt_tag(health_plain, health_color),
+    ]
+
+    next_plain = next_str.replace("`", "")
+    quote_elems: list[dict[str, Any]] = [
+        _rt_text("Price: ", bold=True),
+        _rt_text(cur_px, bold=True, code=True),
+        _rt_text(f" ({cur:+.2f}R) · Entry "),
+        _rt_text(entry_px, code=True),
+        _rt_text("\nStop: ", bold=True),
+        _rt_text(old_px, code=True),
+        _rt_text(" ➜ "),
+        _rt_text(new_px, bold=True, code=True),
+        _rt_text(" · Locked "),
+        _rt_tag(f"{locked:+.2f}R", "green" if locked > 0.05 else "blue", bold=True),
+        _rt_text("\nPeak: ", bold=True),
+        _rt_text(f"{event.mfe_r:+.2f}R", code=True),
+        _rt_text(f" · Next: {next_plain}"),
+    ]
 
     slack_blocks: list[dict[str, Any]] = [
         {
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": (
-                    f"*{icon} {action_title}*  ·  {emoji} {dir_label} · {sym_md}\n"
-                    f"`{meter}`  *{cur:+.2f}R*"
-                )[:2900],
-            },
-        },
-        {
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": f"> 💡 {note}"[:2900]},
-        },
-        {
-            "type": "section",
-            "fields": [
-                {"type": "mrkdwn", "text": f"*📍 Entry*\n`{entry_px}`"},
-                {"type": "mrkdwn", "text": f"*💹 Now*\n`{cur_px}` ({cur:+.2f}R)"},
-                {"type": "mrkdwn", "text": f"*🛡️ Stop*\n`{old_px}` ➜ `{new_px}`"},
-                {"type": "mrkdwn", "text": f"*💰 Locked*\n`{locked:+.2f}R`"},
+            "type": "rich_text",
+            "elements": [
+                {"type": "rich_text_section", "elements": title_section},
+                {"type": "rich_text_quote", "elements": quote_elems},
             ],
         },
         {
             "type": "context",
             "elements": [
-                {
-                    "type": "mrkdwn",
-                    "text": (
-                        f"⏱️ {dur_str}  ·  📈 Peak `{event.mfe_r:+.2f}R`  ·  "
-                        f"🎯 Next: {next_str}  ·  🆔 `{position.trade_id}`"
-                    ),
-                }
+                {"type": "mrkdwn", "text": f"{_stage_trail(stage_idx, reddit=False)} · {dur_str} · ID: `{position.trade_id}`"}
             ],
         },
     ]
 
-    slack_text = f"{icon} {action_title} · {sym_plain} · Stop {old_px} ➜ {new_px} · {cur:+.2f}R"
-    return CommentBundle(reddit_markdown=reddit_md, slack_text=slack_text, slack_blocks=slack_blocks)
+    slack_text = f"{icon} {action_title} · {sym_plain} · {cur:+.2f}R · {health} · Stop {old_px} ➜ {new_px}"
+    return CommentBundle(
+        reddit_markdown=reddit_md,
+        slack_text=slack_text,
+        slack_blocks=slack_blocks,
+        slack_color=_HEALTH_COLORS.get(health, COLOR_PROTECTED),
+    )
 
 
+# ---------------------------------------------------------------------------
+# Thread: warnings (must never contain final-exit keywords)
+# ---------------------------------------------------------------------------
 def build_position_warning_comment_bundle(
     position: Position,
     market_state: MarketStateSnapshot,
@@ -569,61 +621,77 @@ def build_position_warning_comment_bundle(
     headline: str,
     note: str,
     detail: str = "",
+    management_cfg: ManagementSettings | None = None,
 ) -> CommentBundle:
-    """Format an early-warning position comment without matching final-exit text."""
-    emoji, dir_label = _dir_meta(position.direction)
+    """Concise position-health warning without matching final-exit keywords."""
+    del market_state, note, detail
+    cfg = management_cfg or ManagementSettings()
+    emoji, dir_label = _action_meta(position.direction)
     cur = position.unrealized_r()
     stop_r = position.r_for_price(position.current_stop)
     remaining_to_stop_r = max(0.0, cur - stop_r)
     tf_min = max(1, symbol_cfg.primary_timeframe // 60)
     dur_str = _duration(position.bars_held * tf_min)
+    health = _position_health_badge(cur, stop_r, warning_kind=warning_kind)
+    health_plain, health_color = _health_tag_meta(health)
+
+    reached_be = stop_r >= -1e-9
+    reached_lock = stop_r >= cfg.profit_lock_floor_r * 0.99
+    reached_trail = position.stage == TradeStage.TRAILING
+    stage_idx = 3 if reached_trail else (2 if reached_lock else (1 if reached_be else 0))
 
     entry_px = format_price(position.entry_price)
     cur_px = format_price(position.current_price)
     stop_px = format_price(position.current_stop)
+    desc = normalize_symbol_description(position.symbol, symbol_cfg.description)
     sym_md = _symbol_label(position.symbol, symbol_cfg.description)
     sym_plain = _symbol_plain(position.symbol, symbol_cfg.description)
-    detail_line = detail.strip() or (
-        f"Kind: {warning_kind} · Squeeze: {market_state.squeeze_state.value} · "
-        f"Momentum: {market_state.momentum_state.value}"
-    )
 
-    reddit_md = (
-        f"### {headline} · {emoji} {dir_label} · {sym_md}\n"
-        f"📉 **Live PnL:** `{cur:+.2f}R`  ·  📏 **Buffer to Stop:** `{remaining_to_stop_r:.2f}R`\n\n"
-        f"> 💡 {note}\n"
-        f"> {detail_line}\n\n"
-        f"- 📍 **Entry:** `{entry_px}`  ·  💹 **Now:** `{cur_px}` (`{cur:+.2f}R`)\n"
-        f"- 🛡️ **Stop:** `{stop_px}` (`{stop_r:+.2f}R`)  ·  📏 **Buffer to Stop:** `{remaining_to_stop_r:.2f}R`\n"
-        f"- ⏱️ **Elapsed:** {dur_str}  ·  📈 **Peak:** `{position.mfe_r:+.2f}R`  ·  📉 **Dip:** `{position.mae_r:+.2f}R`"
-    )
+    # ---- Reddit (Tight organized warning card) ----
+    reddit_lines = [
+        f"### {headline} — {emoji} {dir_label} · {sym_md}",
+        f"**`{cur:+.2f}R`** · {health} · Buffer **`{remaining_to_stop_r:.2f}R`** · `{dur_str}`",
+        "",
+        f"> **Price:** `{cur_px}` (`{cur:+.2f}R`) · Entry `{entry_px}`  ",
+        f"> **Protective SL:** `{stop_px}` (`{stop_r:+.2f}R`) · Buffer **`{remaining_to_stop_r:.2f}R`**  ",
+        f"> **Range:** Peak `{position.mfe_r:+.2f}R` · Dip `{position.mae_r:+.2f}R`",
+        "",
+        f"**Stage:** {_stage_trail(stage_idx, reddit=True)}  ",
+        f"^(Position active · ID: {position.trade_id})",
+    ]
+    reddit_md = "\n".join(reddit_lines)
 
-    note_block_text = f"> 💡 {note}"
-    if detail_line:
-        note_block_text = f"{note_block_text}\n{detail_line}"
+    # ---- Slack (Clean rich_text tags + quote block) ----
+    title_section = [
+        _rt_tag(headline, health_color, bold=True),
+        _rt_text(f"  {dir_label} · ", bold=True),
+        _rt_text(f"{desc} " if desc.upper() != position.symbol.upper() else ""),
+        _rt_text(position.symbol, code=True),
+        _rt_text(" "),
+        _rt_tag(f"{cur:+.2f}R", "green" if cur >= 0 else health_color, bold=True),
+        _rt_text(" "),
+        _rt_tag(health_plain, health_color),
+    ]
+
+    quote_elems: list[dict[str, Any]] = [
+        _rt_text("Price: ", bold=True),
+        _rt_text(cur_px, bold=True, code=True),
+        _rt_text(f" ({cur:+.2f}R) · Entry "),
+        _rt_text(entry_px, code=True),
+        _rt_text("\nProtective SL: ", bold=True),
+        _rt_text(stop_px, bold=True, code=True),
+        _rt_text(f" ({stop_r:+.2f}R) · Buffer "),
+        _rt_tag(f"{remaining_to_stop_r:.2f}R", health_color, bold=True),
+        _rt_text("\nRange: ", bold=True),
+        _rt_text(f"Peak {position.mfe_r:+.2f}R · Dip {position.mae_r:+.2f}R", code=True),
+    ]
 
     slack_blocks: list[dict[str, Any]] = [
         {
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": (
-                    f"*{headline}*  ·  {emoji} {dir_label} · {sym_md}\n"
-                    f"📉 Live PnL *{cur:+.2f}R*  ·  📏 Buffer to Stop `{remaining_to_stop_r:.2f}R`"
-                )[:2900],
-            },
-        },
-        {
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": note_block_text[:2900]},
-        },
-        {
-            "type": "section",
-            "fields": [
-                {"type": "mrkdwn", "text": f"*📍 Entry*\n`{entry_px}`"},
-                {"type": "mrkdwn", "text": f"*💹 Now*\n`{cur_px}` ({cur:+.2f}R)"},
-                {"type": "mrkdwn", "text": f"*🛡️ Stop*\n`{stop_px}` ({stop_r:+.2f}R)"},
-                {"type": "mrkdwn", "text": f"*📏 Buffer to Stop*\n`{remaining_to_stop_r:.2f}R`"},
+            "type": "rich_text",
+            "elements": [
+                {"type": "rich_text_section", "elements": title_section},
+                {"type": "rich_text_quote", "elements": quote_elems},
             ],
         },
         {
@@ -631,94 +699,118 @@ def build_position_warning_comment_bundle(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": (
-                        f"⏱️ {dur_str}  ·  📈 Peak `{position.mfe_r:+.2f}R`  ·  "
-                        f"📉 Dip `{position.mae_r:+.2f}R`  ·  🆔 `{position.trade_id}`"
-                    ),
+                    "text": f"{_stage_trail(stage_idx, reddit=False)} · {dur_str} · Position active · ID: `{position.trade_id}`",
                 }
             ],
         },
     ]
 
     slack_text = (
-        f"{headline} · {sym_plain} · {cur:+.2f}R · "
-        f"Stop {stop_px} ({remaining_to_stop_r:.2f}R buffer)"
+        f"{headline} · {sym_plain} · {cur:+.2f}R · {health} · "
+        f"Protective SL {stop_px} ({remaining_to_stop_r:.2f}R buffer)"
     )
-    return CommentBundle(reddit_markdown=reddit_md, slack_text=slack_text, slack_blocks=slack_blocks)
+    return CommentBundle(
+        reddit_markdown=reddit_md,
+        slack_text=slack_text,
+        slack_blocks=slack_blocks,
+        slack_color=_HEALTH_COLORS.get(health, COLOR_WATCH),
+    )
 
 
+# ---------------------------------------------------------------------------
+# Thread: final settlement card
+# ---------------------------------------------------------------------------
 def build_trade_closed_comment_bundle(
     trade: ClosedTrade,
     market_state: MarketStateSnapshot,
     symbol_cfg: SymbolProfile,
+    management_cfg: ManagementSettings | None = None,
 ) -> CommentBundle:
-    emoji, dir_label = _dir_meta(trade.direction)
+    del market_state, management_cfg
+    emoji, dir_label = _action_meta(trade.direction)
     tf_min = max(1, symbol_cfg.primary_timeframe // 60)
     minutes = max(round(trade.duration_sec / 60), trade.bars_held * tf_min)
     dur_str = _duration(minutes)
-    giveback = max(0.0, trade.mfe - trade.r_multiple)
 
     r = trade.r_multiple
     if r > 0.05:
-        headline = f"🎉 WIN · {r:+.2f}R"
-        note = "Clean execution: profits banked. 🥂"
+        headline, color, verdict_tag_color = f"🏆 WIN · {r:+.2f}R", COLOR_WIN, "yellow"
     elif abs(r) <= 0.05:
-        headline = f"😌 SCRATCH · {r:+.2f}R"
-        note = "No harm done: capital protected. 🧘"
+        headline, color, verdict_tag_color = f"⚖️ SCRATCH · {r:+.2f}R", COLOR_SCRATCH, "gray"
     else:
-        headline = f"🛡️ LOSS CAPPED · {r:+.2f}R"
-        note = "Risk capped exactly as planned. Discipline over emotion. 💪"
+        headline, color, verdict_tag_color = f"🛡️ LOSS CAPPED · {r:+.2f}R", COLOR_LOSS, "red"
 
     exit_label = _EXIT_LABEL.get(trade.exit_reason, "🏁 Closed")
     entry_px = format_price(trade.entry)
     exit_px = format_price(trade.exit)
+    desc = normalize_symbol_description(trade.symbol, symbol_cfg.description)
     sym_md = _symbol_label(trade.symbol, symbol_cfg.description)
     sym_plain = _symbol_plain(trade.symbol, symbol_cfg.description)
 
-    reddit_md = (
-        f"### {headline} · {emoji} {dir_label} · {sym_md}\n"
-        f"{exit_label}\n\n"
-        f"> 💡 {note}\n\n"
-        f"- 📍 **Entry ➜ 🏁 Exit:** `{entry_px}` ➜ `{exit_px}`\n"
-        f"- 💰 **Result:** **{r:+.2f}R**  ·  📈 **Peak / 📉 Dip:** `{trade.mfe:+.2f}R` / `{trade.mae:+.2f}R`\n"
-        f"- ⏱️ **Duration:** {dur_str} ({trade.bars_held} bars)  ·  📉 **Giveback:** `{giveback:.2f}R`\n\n"
-        f"🏁 *Trade complete · Quality `{trade.entry_quality}` / `{trade.management_quality}`*"
-    )
+    capture_pct = round(min(100.0, (r / trade.mfe) * 100)) if r > 0.05 and trade.mfe > 0.05 else None
+    sub_parts = [exit_label]
+    if capture_pct is not None:
+        sub_parts.append(f"`{capture_pct}% peak capture`")
+    sub_parts.append(f"`{dur_str}`")
+
+    # ---- Reddit (Tight settlement card) ----
+    reddit_lines = [
+        f"### {headline} — {emoji} {dir_label} · {sym_md}",
+        " · ".join(sub_parts),
+        "",
+        f"> **Result:** **`{r:+.2f}R`** · {exit_label}  ",
+        f"> **Path:** `{entry_px}` ➜ **`{exit_px}`**  ",
+        f"> **Range:** Peak `{trade.mfe:+.2f}R` · Dip `{trade.mae:+.2f}R` · `{dur_str}` ({trade.bars_held} bars)",
+        "",
+        f"**Stage:** {_stage_trail(4, reddit=True)}  ",
+        f"^(Trade settled · ID: {trade.trade_id})",
+    ]
+    reddit_md = "\n".join(reddit_lines)
+
+    # ---- Slack (Clean rich_text tags + quote block) ----
+    title_section = [
+        _rt_tag(headline, verdict_tag_color, bold=True),
+        _rt_text(f"  {dir_label} · ", bold=True),
+        _rt_text(f"{desc} " if desc.upper() != trade.symbol.upper() else ""),
+        _rt_text(trade.symbol, code=True),
+        _rt_text(" "),
+        _rt_tag(exit_label, "gray"),
+    ]
+
+    capture_bit = f" · {capture_pct}% peak capture" if capture_pct is not None else ""
+    quote_elems: list[dict[str, Any]] = [
+        _rt_text("Result: ", bold=True),
+        _rt_tag(f"{r:+.2f}R", verdict_tag_color, bold=True),
+        _rt_text(f" · {exit_label}{capture_bit}"),
+        _rt_text("\nPath: ", bold=True),
+        _rt_text(entry_px, code=True),
+        _rt_text(" ➜ "),
+        _rt_text(exit_px, bold=True, code=True),
+        _rt_text("\nRange: ", bold=True),
+        _rt_text(f"Peak {trade.mfe:+.2f}R · Dip {trade.mae:+.2f}R", code=True),
+        _rt_text(f" · {dur_str} ({trade.bars_held} bars)"),
+    ]
 
     slack_blocks: list[dict[str, Any]] = [
         {
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": f"*{headline}*  ·  {emoji} {dir_label} · {sym_md}\n{exit_label}"[:2900],
-            },
-        },
-        {
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": f"> 💡 {note}"[:2900]},
-        },
-        {
-            "type": "section",
-            "fields": [
-                {"type": "mrkdwn", "text": f"*📍 Entry ➜ 🏁 Exit*\n`{entry_px}` ➜ `{exit_px}`"},
-                {"type": "mrkdwn", "text": f"*💰 Result*\n*{r:+.2f}R*"},
-                {"type": "mrkdwn", "text": f"*📈 Peak / 📉 Dip*\n`{trade.mfe:+.2f}R` / `{trade.mae:+.2f}R`"},
-                {"type": "mrkdwn", "text": f"*⏱️ Duration*\n{dur_str} ({trade.bars_held} bars)"},
+            "type": "rich_text",
+            "elements": [
+                {"type": "rich_text_section", "elements": title_section},
+                {"type": "rich_text_quote", "elements": quote_elems},
             ],
         },
         {
             "type": "context",
             "elements": [
-                {
-                    "type": "mrkdwn",
-                    "text": (
-                        f"🏁 Trade complete  ·  Gave back `{giveback:.2f}R` from peak  ·  "
-                        f"Quality `{trade.entry_quality}` / `{trade.management_quality}`  ·  🆔 `{trade.trade_id}`"
-                    ),
-                }
+                {"type": "mrkdwn", "text": f"{_stage_trail(4, reddit=False)} · Settled · ID: `{trade.trade_id}`"}
             ],
         },
     ]
 
     slack_text = f"{headline} · {sym_plain} · {exit_label}"
-    return CommentBundle(reddit_markdown=reddit_md, slack_text=slack_text, slack_blocks=slack_blocks)
+    return CommentBundle(
+        reddit_markdown=reddit_md,
+        slack_text=slack_text,
+        slack_blocks=slack_blocks,
+        slack_color=color,
+    )

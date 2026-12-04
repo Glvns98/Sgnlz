@@ -186,40 +186,94 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
     expect(menuEndpoints).toContain('/internal/menu/disable-alerts');
   });
 
-  it('formats Strategy v2 Signal Card post title & body within Reddit limits', () => {
+  it('formats Strategy v2 & v3 table-free mobile-first post title & body concisely within Reddit limits', () => {
     const title = formatSignalPostTitle(sampleSignal);
     const body = formatSignalPostBody(sampleSignal);
     expect(title.length).toBeLessThanOrEqual(300);
-    expect(title).toContain('LONG');
+    expect(title).toContain('🟢 LONG');
+    expect(title).not.toContain('BUY');
     expect(title).toContain('CRASH500');
-    expect(title).toContain('v2 15m');
-    expect(body).toContain('TP1 (1.20R)');
-    expect(body).toContain('TP2 (2.20R)');
-    expect(body).toContain('TP3 (3.50R)');
-    expect(body).toContain('net of spread & gap costs');
-    expect(body).toContain('!calc CRASH500 1000 1');
+    expect(title).toContain('M15');
+    expect(body).toContain('🟢 LONG — Crash 500 Index');
+    expect(body).not.toContain('|---');
+    expect(body).not.toContain('| Zone |');
+    expect(body).not.toContain('BUY');
+    expect(body).not.toContain('◄');
+    expect(body).not.toContain('```');
+    expect(body).toContain('**📍 ENTRY · `4,250.50`**');
+    expect(body).toContain('4,250.50');
+    expect(body).toContain('**STOP**');
+    expect(body).toContain('4,238.00');
+    expect(body).toContain('**TP3**');
+    expect(body).toContain('4,294.25');
+    expect(body).toContain('+3.5R');
+    expect(body.indexOf('**TP3**')).toBeLessThan(body.indexOf('**TP2**'));
+    expect(body.indexOf('**TP2**')).toBeLessThan(body.indexOf('**TP1**'));
+    expect(body.indexOf('**TP1**')).toBeLessThan(body.indexOf('**📍 ENTRY'));
+    expect(body.indexOf('**📍 ENTRY')).toBeLessThan(body.indexOf('**STOP**'));
+    expect(body).toContain('R:R `1:3.5`');
+    expect(body).toContain('M15');
+    expect(body).toContain('88/100');
+    expect(body).toContain('**Entry** › BE › Lock › Trail › Exit');
+    expect(body).not.toContain('Why This Setup');
+    expect(body).not.toContain('Confluence');
+    expect(body).not.toContain('Watch-outs');
+    expect(body).not.toContain('Track Record');
 
     const v3Title = formatSignalPostTitle({
       ...sampleSignal,
       symbol: 'frxEURUSD',
       name: 'EUR/USD',
+      direction: 'SHORT',
       timeframe: '1h',
       bar_seconds: 3600,
       strategy_mode: 'v3_regime',
+      plan: {
+        entry: 1.0845,
+        entry_limit: 1.0845,
+        sl: 1.0865,
+        tp1: 1.0825,
+        tp2: 1.0815,
+        tp3: 1.0805,
+        risk: 0.002,
+        atr: 0.0014,
+        tp_r: [1.0, 1.5, 2.0],
+      },
+      decimals: 5,
     });
     const v3Body = formatSignalPostBody({
       ...sampleSignal,
       symbol: 'frxEURUSD',
       name: 'EUR/USD',
+      direction: 'SHORT',
       timeframe: '1h',
       bar_seconds: 3600,
       strategy_mode: 'v3_regime',
+      plan: {
+        entry: 1.0845,
+        entry_limit: 1.0845,
+        sl: 1.0865,
+        tp1: 1.0825,
+        tp2: 1.0815,
+        tp3: 1.0805,
+        risk: 0.002,
+        atr: 0.0014,
+        tp_r: [1.0, 1.5, 2.0],
+      },
+      decimals: 5,
     });
-    expect(v3Title).toContain('v3 1h');
-    expect(v3Body).toContain('Strategy v3 (1H Regime)');
+    expect(v3Title).toContain('🔴 SHORT');
+    expect(v3Title).not.toContain('SELL');
+    expect(v3Title).toContain('H1');
+    expect(v3Body).toContain('H1');
+    expect(v3Body).not.toContain('|---');
+    expect(v3Body).not.toContain('SELL');
+    expect(v3Body.indexOf('**STOP**')).toBeLessThan(v3Body.indexOf('**📍 ENTRY'));
+    expect(v3Body.indexOf('**📍 ENTRY')).toBeLessThan(v3Body.indexOf('**TP1**'));
+    expect(v3Body.indexOf('**TP1**')).toBeLessThan(v3Body.indexOf('**TP3**'));
   });
 
-  it('formats every lifecycle comment cleanly', () => {
+  it('formats every lifecycle comment cleanly without tables or ASCII art', () => {
     const baseEv: TradeEventDto = {
       event_id: 'ev1',
       signal_id: sampleSignal.id,
@@ -252,9 +306,17 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       runner_fraction: 0.3,
     };
     for (const kind of ['TP1', 'TP2', 'TP3', 'PARAM_BE', 'PARAM_TRAIL', 'SL', 'BE', 'INVALIDATED', 'TIME']) {
-      const md = formatLifecycleComment({ ...baseEv, kind, final: !['TP1', 'TP2', 'PARAM_BE', 'PARAM_TRAIL'].includes(kind) });
-      expect(md).toContain('Do now:');
+      const isFinal = !['TP1', 'TP2', 'PARAM_BE', 'PARAM_TRAIL'].includes(kind);
+      const md = formatLifecycleComment({ ...baseEv, kind, final: isFinal });
+      expect(md).not.toContain('|---');
+      expect(md).not.toContain('▕');
+      expect(md).not.toContain('▰');
+      expect(md).not.toContain('BUY');
+      expect(md).not.toContain('SELL');
       expect(md).toContain('4,250.50');
+      expect(md).toContain('›');
+      expect(md).toContain('**Stage:**');
+      expect(md).not.toContain('Do now:');
     }
   });
 
@@ -297,7 +359,7 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       },
     };
     const eod = formatPulsePost(eodPulse);
-    expect(eod.title).toContain('END-OF-DAY DESK RECAP · 2026-11-19 UTC');
+    expect(eod.title).toContain('EOD DESK RECAP · 2026-11-19 UTC');
     expect(eod.body).toContain('+2.40R');
 
     const dirBody = formatChannelDirectoryBody('GlvnsOrg');
@@ -430,7 +492,8 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       expect(parsedSig.symbol).toBe('CRASH200');
       expect(parsedSig.grade).toBe('B+');
       expect(parsedSig.score).toBe(78);
-      expect(parsedSig.title).toContain('🟢 LONG · Crash 200 Index (CRASH200)');
+      expect(parsedSig.title).toContain('🟢 LONG · Crash 200 Index (CRASH200) · M15');
+      expect(parsedSig.title).not.toContain('BUY');
       expect(parsedSig.card.kind).toBe('signal');
       expect(parsedSig.card.trigger).toBe('Liquidity Sweep + IFVG Reclaim');
       expect(parsedSig.card.limit).toBe(4995.5);
@@ -512,19 +575,22 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       expect(unvalSig.detail.mtfRows[0].detail).toBe('Bearish, accelerating');
       expect(unvalSig.detail.mtfRows[1].detail).toBe('Bullish, EMA up');
       expect(unvalSig.detail.confluenceMissed).toEqual(['15m Momentum Accelerating']);
-      // Verify Option B Clean Native Text Post formatting (15m Scalping + Plain-Text Ladder, no MTF, no tables/cells)
-      expect(unvalSig.body.startsWith('- 📍 **Entry:**')).toBe(true);
-      expect(unvalSig.body).toContain('- 🛡️ **Stop Loss:**');
-      expect(unvalSig.body).toContain('- ⚖️ **Position Risk:**');
-      expect(unvalSig.body).not.toContain('**🦘 #jump-indices**');
-      expect(unvalSig.body).not.toMatch(/^>/m);
-      expect(unvalSig.body).toContain('### 🪜 Profit & Protection Ladder');
-      expect(unvalSig.body).toContain('### ⚡ 15m Scalp Readout');
+      // Verify concise table-free mobile-first Reddit post body
+      expect(unvalSig.body).not.toContain('|---');
+      expect(unvalSig.body).not.toContain('SELL');
+      expect(unvalSig.body).toContain('**📍 ENTRY');
+      expect(unvalSig.body).toContain('**STOP**');
+      expect(unvalSig.body).toContain('**TP3**');
+      expect(unvalSig.body).toContain('1:3.5');
+      expect(unvalSig.body).toContain('M15');
+      expect(unvalSig.body).not.toContain('### 🪜 Profit & Protection Ladder');
+      expect(unvalSig.body).not.toContain('### ⚡ 15m Scalp Readout');
       expect(unvalSig.body).not.toContain('### 🧭 Multi-Timeframe Alignment');
-      expect(unvalSig.body).not.toContain('| Level |');
+      expect(unvalSig.body).not.toContain('Why This Setup');
+      expect(unvalSig.body).not.toContain('Confluence');
+      expect(unvalSig.body).not.toContain('Track Record');
+      expect(unvalSig.body).not.toContain('Watch-outs');
       expect(unvalSig.body).not.toContain('```');
-      expect(unvalSig.body).toContain('🔐 **Breakeven**');
-      expect(unvalSig.body).toContain('Monitored live until close');
     }
 
     // Verify native Python 15m Scalping Slack card + plain-text ladder + lifecycle reply parsing
@@ -575,10 +641,11 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       expect(pyScalp.score).toBe(78);
       expect(pyScalp.entry).toBeCloseTo(1653.5, 2);
       expect(pyScalp.sl).toBeCloseTo(1622.0, 2);
-      expect(pyScalp.body).toContain('### 🪜 Profit & Protection Ladder');
-      expect(pyScalp.body).toContain('🔐 **Breakeven** (+0.50R) ➜ `1,669.25`');
+      expect(pyScalp.body).not.toContain('|---');
+      expect(pyScalp.body).toContain('**📍 ENTRY');
+      expect(pyScalp.body).toContain('M15');
+      expect(pyScalp.body).not.toContain('Scalp Readout');
       expect(pyScalp.body).not.toContain('```');
-      expect(pyScalp.body).not.toContain('| Level |');
     }
 
     const pyWin = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
@@ -786,7 +853,7 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
         expect(parsed.symbol).toBe('1HZ15V');
         expect(parsed.name).toBe('Volatility 15 (1s) Index');
         expect(parsed.card.tf).toBe(tf);
-        expect(parsed.body).toContain(`### ⚡ ${tf} Scalp Readout`);
+        expect(parsed.body).toContain(`\`M${tf.replace(/\D/g, '')}\``);
         expect(parsed.title).toContain('Volatility 15 (1s) Index (1HZ15V)');
       }
     }
@@ -842,6 +909,563 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
     if (weakEv?.kind === 'lifecycle') {
       expect(weakEv.isFinal).toBe(false);
       expect(weakEv.kindTag).toBe('TREND WEAKENING');
+    }
+  });
+
+  it('round-trips new institutional Python Slack signal, lifecycle, warning, and close blocks cleanly', () => {
+    const proSignal = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
+      ts: '1795580000.000100',
+      blocks: [
+        {
+          type: 'header',
+          text: { type: 'plain_text', text: '🟢 BUY · LONG  ·  Volatility 100 Index (R_100)  ·  M5' },
+        },
+        {
+          type: 'context',
+          elements: [
+            {
+              type: 'mrkdwn',
+              text: '🏷️ `R_100`  ·  ⏱️ `M5`  ·  🔥 B+ (`78/100`)  ·  ⏰ 13:15 UTC  ·  🆔 `TRD-PRO1`',
+            },
+          ],
+        },
+        { type: 'divider' },
+        {
+          type: 'section',
+          fields: [
+            { type: 'mrkdwn', text: '*📍 Entry*\n`1,653.50`' },
+            { type: 'mrkdwn', text: '*🛡️ Stop Loss*\n`1,622.00` (-1.90%)' },
+            { type: 'mrkdwn', text: '*🎯 Est. Take Profit*\n`1,716.50`' },
+            { type: 'mrkdwn', text: '*⚖️ Risk / Reward*\n`1 : 2.0`' },
+            { type: 'mrkdwn', text: '*⏱️ Timeframe*\n`M5`' },
+            { type: 'mrkdwn', text: '*⚡ Signal Strength*\n🔥 B+ (`78/100`)' },
+          ],
+        },
+        {
+          type: 'section',
+          text: {
+            type: 'mrkdwn',
+            text: '*🎯 Targets (Est.)*\nTP1 `1,685.00` (1.0R) · TP2 `1,700.75` (1.5R) · TP3 `1,716.50` (2.0R)\n`🔴 SL 1,622.00 ━━━ 📍 1,653.50 ━━━ 🎯 1,716.50`',
+          },
+        },
+        {
+          type: 'context',
+          elements: [{ type: 'mrkdwn', text: '📡 Live position health updates post in this thread' }],
+        },
+      ],
+    });
+    expect(proSignal?.kind).toBe('signal');
+    if (proSignal?.kind === 'signal') {
+      expect(proSignal.symbol).toBe('R_100');
+      expect(proSignal.name).toBe('Volatility 100 Index');
+      expect(proSignal.grade).toBe('B+');
+      expect(proSignal.score).toBe(78);
+      expect(proSignal.card.tf).toBe('5m');
+      expect(proSignal.title).toBe('🟢 LONG · Volatility 100 Index (R_100) · M5 · 🔥 B+');
+      expect(proSignal.body).not.toContain('|---');
+      expect(proSignal.body).not.toContain('BUY');
+      expect(proSignal.body).toContain('**TP3**');
+      expect(proSignal.body).toContain('1,716.50');
+      expect(proSignal.body).toContain('+2.0R');
+      expect(proSignal.body).toContain('1:2.0');
+    }
+
+    // Signal-Ticket color-bar attachment with closed PRICE LADDER box (LONG multi-target)
+    const ticketLong = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
+      ts: '1795580500.000100',
+      attachments: [
+        {
+          color: '#16C784',
+          blocks: [
+            { type: 'header', text: { type: 'plain_text', text: '🟢 BUY · LONG  ·  Volatility 100 Index (R_100)  ·  M5' } },
+            { type: 'context', elements: [{ type: 'mrkdwn', text: '🏷️ `R_100`  ·  ⏱️ `M5`  ·  🏆 A (`86/100`)  ·  ⏰ 15:58 UTC  ·  🆔 `TICKET-1`' }] },
+            { type: 'section', text: { type: 'mrkdwn', text: '🟥🟥🟥🟥🟥🟥🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩\n*RISK 1R*  ▸  *REWARD 2.0R*   ·   `▰▰▰▰▰▰▰▰▰▱`' } },
+            {
+              type: 'section',
+              text: {
+                type: 'mrkdwn',
+                text: [
+                  '```',
+                  '╭─ PRICE LADDER · EST. TARGETS ──────╮',
+                  '│ ▲ TP3      1,716.50         +2.0R │',
+                  '│ ▲ TP2      1,700.75         +1.5R │',
+                  '│ ▲ TP1      1,685.00         +1.0R │',
+                  '├───────────────────────────────────┤',
+                  '│ ▸ ENTRY    1,653.50           MKT │',
+                  '├───────────────────────────────────┤',
+                  '│ ✕ STOP     1,622.00  -1.0R · 1.91%│',
+                  '╰───────────────────────────────────╯',
+                  '```',
+                  '🛑 `━━━━━━┿━━━━━━━━━━━━━━🎯` 🎯',
+                ].join('\n'),
+              },
+            },
+            { type: 'context', elements: [{ type: 'mrkdwn', text: '📡 Live updates in this thread  ·  Est. targets · exits managed dynamically  ·  📈 #volatility-indices' }] },
+          ],
+        },
+      ],
+    });
+    expect(ticketLong?.kind).toBe('signal');
+    if (ticketLong?.kind === 'signal') {
+      expect(ticketLong.symbol).toBe('R_100');
+      expect(ticketLong.grade).toBe('A');
+      expect(ticketLong.score).toBe(86);
+      expect(ticketLong.entry).toBeCloseTo(1653.5, 2);
+      expect(ticketLong.sl).toBeCloseTo(1622.0, 2);
+      expect(ticketLong.tp3).toBeCloseTo(1716.5, 2);
+      expect(ticketLong.body).toContain('🟢 LONG — Volatility 100 Index');
+      expect(ticketLong.body).not.toContain('|---');
+      expect(ticketLong.body).not.toContain('BUY');
+      expect(ticketLong.body).toContain('**TP3**');
+      expect(ticketLong.body).toContain('1,716.50');
+      expect(ticketLong.body).toContain('+2.0R');
+      expect(ticketLong.body).toContain('Est. targets · exits managed dynamically');
+    }
+
+    // Signal-Ticket color-bar attachment with single fixed TARGET (SHORT)
+    const ticketShort = parseSlackMessage('forex-majors', 'C0FXTEST', {
+      ts: '1795580600.000100',
+      attachments: [
+        {
+          color: '#EA3943',
+          blocks: [
+            { type: 'header', text: { type: 'plain_text', text: '🔴 SELL · SHORT  ·  EUR/USD (frxEURUSD)  ·  M15' } },
+            { type: 'context', elements: [{ type: 'mrkdwn', text: '🏷️ `frxEURUSD`  ·  ⏱️ `M15`  ·  ⏰ 16:00 UTC  ·  🆔 `TICKET-2`' }] },
+            {
+              type: 'section',
+              text: {
+                type: 'mrkdwn',
+                text: [
+                  '```',
+                  '╭─ PRICE LADDER ─────────────────────╮',
+                  '│ ✕ STOP      1.08650  -1.0R · 0.18% │',
+                  '├────────────────────────────────────┤',
+                  '│ ▸ ENTRY     1.08450           MKT  │',
+                  '├────────────────────────────────────┤',
+                  '│ ▼ TARGET    1.08050         +2.0R  │',
+                  '╰────────────────────────────────────╯',
+                  '```',
+                ].join('\n'),
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(ticketShort?.kind).toBe('signal');
+    if (ticketShort?.kind === 'signal') {
+      expect(ticketShort.direction).toBe('SHORT');
+      expect(ticketShort.decimals).toBe(5);
+      expect(ticketShort.body).not.toContain('|---');
+      expect(ticketShort.body).not.toContain('SELL');
+      expect(ticketShort.body).toContain('**TARGET**');
+      expect(ticketShort.body).toContain('1.08050');
+      expect(ticketShort.body).toContain('+2.0R');
+      expect(ticketShort.body).toContain('Fixed target');
+      expect(ticketShort.body).not.toContain('TP3');
+    }
+
+    const proWarn = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
+      ts: '1795580100.000100',
+      thread_ts: '1795580000.000100',
+      subtype: 'thread_broadcast',
+      blocks: [
+        {
+          type: 'section',
+          text: {
+            type: 'mrkdwn',
+            text: '*⚠️ RISK WARNING · DRAWDOWN*  ·  🟢 LONG · Volatility 100 Index (`R_100`)\n`▓▓▓▓▓░░░░░`  *-0.55R*  ·  🟠 PRESSURE  ·  Buffer `0.45R`',
+          },
+        },
+        {
+          type: 'section',
+          fields: [
+            { type: 'mrkdwn', text: '*💹 Current*\n`1,636.18` (-0.55R)' },
+            { type: 'mrkdwn', text: '*🛡️ Protective SL*\n`1,622.00` (-1.00R)' },
+          ],
+        },
+        { type: 'context', elements: [{ type: 'mrkdwn', text: '🆔 `TRD-PRO1`  ·  Active' }] },
+      ],
+    });
+    expect(proWarn?.kind).toBe('lifecycle');
+    if (proWarn?.kind === 'lifecycle') {
+      expect(proWarn.isFinal).toBe(false);
+      expect(proWarn.kindTag).toBe('RISK WARNING');
+      expect(proWarn.body).not.toContain('|---');
+      expect(proWarn.body).toContain('> **💹 Current:**');
+      expect(proWarn.body).toContain('> **🛡️ Protective SL:**');
+    }
+
+    const proClose = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
+      ts: '1795580200.000100',
+      thread_ts: '1795580000.000100',
+      subtype: 'thread_broadcast',
+      blocks: [
+        {
+          type: 'section',
+          text: { type: 'mrkdwn', text: '*🏆 WIN · +1.71R*  ·  🟢 LONG · Volatility 100 Index (`R_100`)\n📐 Trailing stop hit' },
+        },
+        {
+          type: 'section',
+          fields: [
+            { type: 'mrkdwn', text: '*💰 Result*\n*+1.71R*' },
+            { type: 'mrkdwn', text: '*📍 Entry ➜ 🏁 Exit*\n`1,653.50` ➜ `1,707.52`' },
+          ],
+        },
+        { type: 'context', elements: [{ type: 'mrkdwn', text: '🏁 Closed  ·  🆔 `TRD-PRO1`' }] },
+      ],
+    });
+    expect(proClose?.kind).toBe('lifecycle');
+    if (proClose?.kind === 'lifecycle') {
+      expect(proClose.isFinal).toBe(true);
+      expect(proClose.rLabel).toBe('+1.71R');
+      expect(proClose.body).not.toContain('|---');
+      expect(proClose.body).toContain('> **💰 Result:** **+1.71R**');
+      expect(proClose.body).toContain('> **📍 Entry ➜ 🏁 Exit:**');
+    }
+  });
+
+  it('round-trips table-free rich_text_quote Slack Block Kit payloads across all lifecycle archetypes and scrubs shortcodes', () => {
+    const chronoLong = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
+      ts: '1795600000.000100',
+      attachments: [
+        {
+          color: '#00D68F',
+          blocks: [
+            { type: 'header', text: { type: 'plain_text', text: 'LONG · Volatility 100 Index (R_100)' } },
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'tag', text: 'LONG', color: 'green', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'tag', text: 'M5', color: 'blue', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'tag', text: 'A · 88/100', color: 'yellow', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'tag', text: 'R:R 1:2.0', color: 'indigo' },
+                    { type: 'text', text: ' ' },
+                    { type: 'tag', text: 'Est. Targets', color: 'gray' },
+                    { type: 'text', text: '  16:26 UTC', style: { italic: true } },
+                  ],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    { type: 'tag', text: 'TP3', color: 'green', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'text', text: '1,716.50', style: { bold: true, code: true } },
+                    { type: 'text', text: '  +2.0R · +3.81% · Runner\n' },
+                    { type: 'tag', text: 'TP2', color: 'green' },
+                    { type: 'text', text: ' ' },
+                    { type: 'text', text: '1,700.75', style: { bold: true, code: true } },
+                    { type: 'text', text: '  +1.5R · +2.86% · Trail\n' },
+                    { type: 'tag', text: 'TP1', color: 'green' },
+                    { type: 'text', text: ' ' },
+                    { type: 'text', text: '1,685.00', style: { bold: true, code: true } },
+                    { type: 'text', text: '  +1.0R · +1.91% · Lock\n' },
+                    { type: 'tag', text: 'ENTRY', color: 'blue', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'text', text: '1,653.50', style: { bold: true, code: true } },
+                    { type: 'text', text: '  Market\n' },
+                    { type: 'tag', text: 'STOP', color: 'red', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'text', text: '1,622.00', style: { bold: true, code: true } },
+                    { type: 'text', text: '  -1.0R · -1.91%' },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'context',
+              elements: [{ type: 'mrkdwn', text: '*Entry* › BE › Lock › Trail › Exit · Live updates in thread · 📈 #volatility-indices · ID: `CHRONO-1`' }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(chronoLong?.kind).toBe('signal');
+    if (chronoLong?.kind === 'signal') {
+      expect(chronoLong.symbol).toBe('R_100');
+      expect(chronoLong.name).toBe('Volatility 100 Index');
+      expect(chronoLong.direction).toBe('LONG');
+      expect(chronoLong.grade).toBe('A');
+      expect(chronoLong.score).toBe(88);
+      expect(chronoLong.signalId).toBe('CHRONO-1');
+      expect(chronoLong.entry).toBeCloseTo(1653.5, 2);
+      expect(chronoLong.sl).toBeCloseTo(1622.0, 2);
+      expect(chronoLong.tp3).toBeCloseTo(1716.5, 2);
+      expect(chronoLong.body).toContain('🟢 LONG — Volatility 100 Index');
+      expect(chronoLong.body).not.toContain('|---');
+      expect(chronoLong.body).not.toContain('BUY');
+      expect(chronoLong.body).toContain('**TP3**');
+    }
+
+    const chronoShort = parseSlackMessage('forex-majors', 'C0FXTEST', {
+      ts: '1795600100.000100',
+      attachments: [
+        {
+          color: '#FF4D6A',
+          blocks: [
+            { type: 'header', text: { type: 'plain_text', text: 'SHORT · EUR/USD (frxEURUSD)' } },
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'tag', text: 'SHORT', color: 'red', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'tag', text: 'M15', color: 'blue', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'tag', text: 'Fixed Target', color: 'gray' },
+                  ],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    { type: 'tag', text: 'STOP', color: 'red', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'text', text: '1.08650', style: { bold: true, code: true } },
+                    { type: 'text', text: '  -1.0R · +0.18%\n' },
+                    { type: 'tag', text: 'ENTRY', color: 'blue', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'text', text: '1.08450', style: { bold: true, code: true } },
+                    { type: 'text', text: '  Market\n' },
+                    { type: 'tag', text: 'TARGET', color: 'green', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'text', text: '1.08050', style: { bold: true, code: true } },
+                    { type: 'text', text: '  +2.0R · -0.37%' },
+                  ],
+                },
+              ],
+            },
+            { type: 'context', elements: [{ type: 'mrkdwn', text: '*Entry* › BE › Lock › Trail › Exit · ID: `CHRONO-2`' }] },
+          ],
+        },
+      ],
+    });
+    expect(chronoShort?.kind).toBe('signal');
+    if (chronoShort?.kind === 'signal') {
+      expect(chronoShort.direction).toBe('SHORT');
+      expect(chronoShort.decimals).toBe(5);
+      expect(chronoShort.body).not.toContain('|---');
+      expect(chronoShort.body).not.toContain('SELL');
+      expect(chronoShort.body).toContain('**TARGET**');
+      expect(chronoShort.body).toContain('1.08050');
+      expect(chronoShort.body).toContain('Fixed target');
+    }
+
+    const chronoMgmt = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
+      ts: '1795600200.000100',
+      thread_ts: '1795600000.000100',
+      subtype: 'thread_broadcast',
+      attachments: [
+        {
+          color: '#10B981',
+          blocks: [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'tag', text: '📐 TRAILING STOP MOVED', color: 'green', style: { bold: true } },
+                    { type: 'text', text: ' 🟢 LONG · Volatility 100 Index ', style: { bold: true } },
+                    { type: 'text', text: 'R_100', style: { code: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'tag', text: '+1.22R', color: 'green', style: { bold: true } },
+                    { type: 'text', text: ' ' },
+                    { type: 'tag', text: 'PROTECTED', color: 'blue' },
+                  ],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    { type: 'text', text: 'Now ', style: { bold: true } },
+                    { type: 'text', text: '1,691.78', style: { bold: true, code: true } },
+                    { type: 'text', text: ' (+1.22R) · ' },
+                    { type: 'text', text: 'Stop ', style: { bold: true } },
+                    { type: 'text', text: '1,653.50 ➜ 1,672.16', style: { code: true } },
+                    { type: 'text', text: ' (+0.59R locked)' },
+                  ],
+                },
+              ],
+            },
+            { type: 'context', elements: [{ type: 'mrkdwn', text: '⏱ 1h 00m elapsed · `CHRONO-1`' }] },
+          ],
+        },
+      ],
+    });
+    expect(chronoMgmt?.kind).toBe('lifecycle');
+    if (chronoMgmt?.kind === 'lifecycle') {
+      expect(chronoMgmt.isFinal).toBe(false);
+      expect(chronoMgmt.kindTag).toBe('TRAILING STOP');
+      expect(chronoMgmt.rLabel).toBe('+1.22R');
+      expect(chronoMgmt.body).not.toContain('|---');
+      expect(chronoMgmt.body).toContain('1,691.78');
+      expect(chronoMgmt.body).toContain('1,653.50 ➜ 1,672.16');
+    }
+
+    const chronoWarn = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
+      ts: '1795600300.000100',
+      thread_ts: '1795600000.000100',
+      subtype: 'thread_broadcast',
+      attachments: [
+        {
+          color: '#F97316',
+          blocks: [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'tag', text: '⚠️ RISK WARNING · DRAWDOWN', color: 'orange', style: { bold: true } },
+                    { type: 'text', text: ' 🟢 LONG · Volatility 100 Index ', style: { bold: true } },
+                    { type: 'tag', text: '-0.55R', color: 'orange', style: { bold: true } },
+                  ],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    { type: 'text', text: 'Now ', style: { bold: true } },
+                    { type: 'text', text: '1,636.18', style: { bold: true, code: true } },
+                    { type: 'text', text: ' (-0.55R) · ' },
+                    { type: 'text', text: 'Stop ', style: { bold: true } },
+                    { type: 'text', text: '1,622.00', style: { code: true } },
+                    { type: 'text', text: ' (-1.00R)' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(chronoWarn?.kind).toBe('lifecycle');
+    if (chronoWarn?.kind === 'lifecycle') {
+      expect(chronoWarn.isFinal).toBe(false);
+      expect(chronoWarn.kindTag).toBe('RISK WARNING');
+      expect(chronoWarn.rLabel).toBe('-0.55R');
+      expect(chronoWarn.body).not.toContain('|---');
+    }
+
+    const chronoWin = parseSlackMessage('volatility-indices', 'C0CJWBD99QD', {
+      ts: '1795600400.000100',
+      thread_ts: '1795600000.000100',
+      subtype: 'thread_broadcast',
+      attachments: [
+        {
+          color: '#F5B700',
+          blocks: [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'tag', text: '🏆 WIN · +1.71R', color: 'yellow', style: { bold: true } },
+                    { type: 'text', text: ' 🟢 LONG · Volatility 100 Index ', style: { bold: true } },
+                    { type: 'tag', text: '📐 Trailing stop hit', color: 'gray' },
+                  ],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    { type: 'text', text: 'Final Result ', style: { bold: true } },
+                    { type: 'text', text: '+1.71R', style: { bold: true, code: true } },
+                    { type: 'text', text: ' · Peak (MFE) +2.10R' },
+                  ],
+                },
+              ],
+            },
+            { type: 'context', elements: [{ type: 'mrkdwn', text: '🏁 SETTLED · `CHRONO-1`' }] },
+          ],
+        },
+      ],
+    });
+    expect(chronoWin?.kind).toBe('lifecycle');
+    if (chronoWin?.kind === 'lifecycle') {
+      expect(chronoWin.isFinal).toBe(true);
+      expect(chronoWin.rLabel).toBe('+1.71R');
+      expect(chronoWin.body).not.toContain('|---');
+      expect(chronoWin.body).toContain('Final Result');
+      expect(chronoWin.body).toContain('+1.71R');
+    }
+
+    const jd25LegacyComment = parseSlackMessage('jump-indices', 'C0JUMPTEST', {
+      ts: '1795600500.000100',
+      thread_ts: '1795600000.000100',
+      subtype: 'thread_broadcast',
+      blocks: [
+        {
+          type: 'section',
+          text: { type: 'mrkdwn', text: '🛡️ *BREAKEVEN SECURED* · 🟢 *LONG* · Jump 25 Index (`JD25`) ▰▰▰▱▱▱▱▱▱▱ +0.53R' },
+        },
+        {
+          type: 'context',
+          elements: [{ type: 'mrkdwn', text: ':bulb: Risk is off the table: stop moved to entry. :raised_hands:' }],
+        },
+        {
+          type: 'section',
+          fields: [
+            { type: 'mrkdwn', text: '*Position Health*\n:round_pushpin: Entry\n:chart: Now\n🛡️ Stop\n:moneybag: Locked' },
+            { type: 'mrkdwn', text: '*Value*\n117,353.87\n117,677.67 (+0.53R)\n116,739.99 ➜ 117,384.56\n+0.05R' },
+          ],
+        },
+        {
+          type: 'context',
+          elements: [
+            {
+              type: 'mrkdwn',
+              text: '⏱️ 10m · 📈 Peak +0.56R · 🎯 Next: :lock: Profit Lock at 117,967.75 (+1.00R) · :id: `TRD-5625B3D3`',
+            },
+          ],
+        },
+      ],
+    });
+    expect(jd25LegacyComment?.kind).toBe('lifecycle');
+    if (jd25LegacyComment?.kind === 'lifecycle') {
+      expect(jd25LegacyComment.body).not.toMatch(/:[a-z][a-z0-9_+-]{1,40}:/);
+      expect(jd25LegacyComment.body).not.toMatch(/[▰▱▓░▒█▕▏]{3,}/);
+      expect(jd25LegacyComment.body).not.toContain('|---');
+      expect(jd25LegacyComment.body).toContain('> **📍 Entry:** 117,353.87');
+      expect(jd25LegacyComment.body).toContain('> **💹 Now:** 117,677.67 (+0.53R)');
+      expect(jd25LegacyComment.body).toContain('> **💰 Locked:** +0.05R');
+      expect(jd25LegacyComment.body).toContain('TRD-5625B3D3');
+    }
+
+    const jd25LegacyTableComment = parseSlackMessage('jump-indices', 'C0JUMPTEST', {
+      ts: '1795600600.000100',
+      thread_ts: '1795600000.000100',
+      subtype: 'thread_broadcast',
+      blocks: [
+        {
+          type: 'section',
+          text: { type: 'mrkdwn', text: '🛡️ BREAKEVEN SECURED · 🟢 LONG · Jump 25 Index (JD25) ▰▰▰▱▱▱▱▱▱▱ +0.53R' },
+        },
+        {
+          type: 'table',
+          rows: [
+            [{ type: 'raw_text', text: 'Position Health' }, { type: 'raw_text', text: 'Value' }],
+            [{ type: 'raw_text', text: ':round_pushpin: Entry' }, { type: 'raw_text', text: '117,353.87' }],
+            [{ type: 'raw_text', text: ':chart: Now' }, { type: 'raw_text', text: '117,677.67 (+0.53R)' }],
+            [{ type: 'raw_text', text: ':moneybag: Locked' }, { type: 'raw_text', text: '+0.05R' }],
+          ],
+        },
+      ],
+    });
+    expect(jd25LegacyTableComment?.kind).toBe('lifecycle');
+    if (jd25LegacyTableComment?.kind === 'lifecycle') {
+      expect(jd25LegacyTableComment.body).not.toMatch(/:[a-z][a-z0-9_+-]{1,40}:/);
+      expect(jd25LegacyTableComment.body).not.toMatch(/[▰▱▓░▒█▕▏]{3,}/);
+      expect(jd25LegacyTableComment.body).not.toContain('|---');
+      expect(jd25LegacyTableComment.body).toContain('> **📍 Entry:** 117,353.87');
+      expect(jd25LegacyTableComment.body).toContain('> **💹 Now:** 117,677.67 (+0.53R)');
+      expect(jd25LegacyTableComment.body).toContain('> **💰 Locked:** +0.05R');
     }
   });
 });

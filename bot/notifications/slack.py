@@ -9,6 +9,7 @@ from typing import Any
 import aiohttp
 
 from bot.config.settings import NotificationSettings
+from bot.core.enums import TradeDirection
 from bot.core.models import (
     ClosedTrade,
     ManagementEvent,
@@ -17,6 +18,7 @@ from bot.core.models import (
     RiskState,
     TradeSignal,
 )
+from bot.notifications.formatter import format_price, format_timeframe_code, score_and_grade
 
 logger = logging.getLogger(__name__)
 
@@ -38,68 +40,77 @@ class SlackNotifier:
 
     @staticmethod
     def format_signal(signal: TradeSignal, risk_pct: float = 0.01) -> str:
-        sqz_label = "RELEASE" if signal.squeeze_state.value == "SQUEEZE_OFF" else signal.squeeze_state.value
-        return (
-            "🟢 *NEW TRADE OPPORTUNITY*\n\n"
-            f"Symbol: `{signal.symbol}`\n"
-            f"Direction: *{signal.direction.value if signal.direction else 'N/A'}*\n"
-            f"Squeeze: `{sqz_label}`\n"
-            f"Momentum: `{signal.momentum_state.value}` (strength {signal.momentum_strength:.2f})\n"
-            f"Risk: `{risk_pct * 100:.1f}%`\n"
-            "Management Mode: `ACTIVE`"
-        )
+        del risk_pct
+        is_buy = signal.direction == TradeDirection.BUY
+        if signal.direction is None:
+            action, emoji = "NEUTRAL", "⚪"
+        elif is_buy:
+            action, emoji = "LONG", "🟢"
+        else:
+            action, emoji = "SHORT", "🔴"
+
+        tf_code = format_timeframe_code(signal.timeframe_sec)
+        lines = [
+            f"{emoji} *NEW TRADE OPPORTUNITY · {action} · `{signal.symbol}` · {tf_code}*",
+        ]
+        if signal.entry_price > 0 and signal.suggested_stop > 0:
+            lines.append(f"📍 *Entry:* `{format_price(signal.entry_price)}` · 🛑 *Stop:* `{format_price(signal.suggested_stop)}`")
+        elif signal.entry_price > 0:
+            lines.append(f"📍 *Entry:* `{format_price(signal.entry_price)}`")
+        elif signal.suggested_stop > 0:
+            lines.append(f"🛑 *Stop:* `{format_price(signal.suggested_stop)}`")
+        if signal.entry_price > 0 and signal.initial_risk_distance > 0 and signal.direction is not None:
+            sign = 1.0 if is_buy else -1.0
+            est_tp = signal.entry_price + sign * signal.initial_risk_distance * 2.0
+            lines.append(f"🎯 *Est. Take Profit:* `{format_price(est_tp)}` (`R:R 1:2.0`)")
+        if signal.confidence > 0:
+            score, grade = score_and_grade(signal.confidence)
+            lines.append(f"⚡ *Strength:* *{grade}* (`{score}/100`)")
+        return "\n".join(lines)
 
     @staticmethod
     def format_trade_opened(position: Position) -> str:
-        return (
-            "🚀 *POSITION OPENED*\n\n"
-            f"Trade ID: `{position.trade_id}`\n"
-            f"Symbol: `{position.symbol}`\n"
-            f"Direction: *{position.direction.value}*\n"
-            f"Entry: `{position.entry_price:.4f}`\n"
-            f"Initial Stop: `{position.initial_stop:.4f}`\n"
-            f"Initial Risk: `${position.initial_risk_amount:.2f}`\n"
-            f"Management Policy: `{position.policy.value}`"
-        )
+        is_buy = position.direction == TradeDirection.BUY
+        emoji, action = ("🟢", "LONG") if is_buy else ("🔴", "SHORT")
+        lines = [
+            f"{emoji} *POSITION OPENED · {action} · `{position.symbol}`*",
+            f"📍 Entry `{format_price(position.entry_price)}` · 🛑 Stop `{format_price(position.initial_stop)}`",
+        ]
+        if position.take_profit is not None and position.initial_risk_distance > 0:
+            rr = abs(position.take_profit - position.entry_price) / position.initial_risk_distance
+            lines.append(f"🎯 *Take Profit:* `{format_price(position.take_profit)}` (`R:R 1:{rr:.1f}`)")
+        lines.append(f"ID: `{position.trade_id}`")
+        return "\n".join(lines)
 
     @staticmethod
     def format_management_update(event: ManagementEvent, symbol: str) -> str:
+        stop_part = (
+            f" · Stop ➜ `{format_price(event.decision.new_stop_price)}`"
+            if event.decision.new_stop_price is not None
+            else ""
+        )
         return (
-            "🛡 *TRADE MANAGEMENT UPDATE*\n\n"
-            f"Trade `{event.trade_id}` (`{symbol}`)\n"
-            f"Profit: `{event.unrealized_r:+.2f}R`\n"
-            f"Action: *{event.decision.action.value}*\n"
-            f"Stage: `{event.stage_before.value}` → `{event.stage_after.value}`\n"
-            f"Reason: `{event.decision.reason}`"
+            f"🛡️ *POSITION UPDATE · `{symbol}`*\n"
+            f"*{event.decision.action.value}* · Live `{event.unrealized_r:+.2f}R`{stop_part} · "
+            f"Stage `{event.stage_after.value}` · ID: `{event.trade_id}`"
         )
 
     @staticmethod
     def format_trade_closed(trade: ClosedTrade) -> str:
-        giveback = max(0.0, trade.mfe - trade.r_multiple)
+        emoji = "🏆" if trade.r_multiple > 0.05 else ("⚖️" if abs(trade.r_multiple) <= 0.05 else "🛡️")
         mins = trade.duration_sec / 60.0
         return (
-            "🔴 *POSITION CLOSED*\n\n"
-            f"Trade `{trade.trade_id}` (`{trade.symbol}` {trade.direction.value})\n"
-            f"Result: *{trade.r_multiple:+.2f}R* (`${trade.pnl:+.2f}`)\n"
-            f"Duration: `{mins:.1f}m` ({trade.bars_held} bars)\n"
-            f"Exit Reason: `{trade.exit_reason.value}`\n"
-            f"Maximum Profit: `{trade.mfe:+.2f}R`\n"
-            f"Profit Given Back: `{giveback:.2f}R`"
+            f"{emoji} *SETTLED · `{trade.symbol}` {trade.direction.value} · {trade.r_multiple:+.2f}R*\n"
+            f"`{format_price(trade.entry)}` ➜ `{format_price(trade.exit)}` · Peak `{trade.mfe:+.2f}R` · "
+            f"{trade.exit_reason.value} · `{mins:.1f}m` ({trade.bars_held} bars)"
         )
 
     @staticmethod
     def format_risk_alert(risk_state: RiskState, max_dd_pct: float) -> str:
-        status_note = (
-            "New entries restricted. Existing positions remain under management."
-            if not risk_state.entries_allowed
-            else "Monitoring risk closely."
-        )
+        posture = "Entries Restricted" if not risk_state.entries_allowed else "Entries Active"
         return (
-            "⚠️ *RISK ALERT*\n\n"
-            f"Risk Level: `{risk_state.level.value}`\n"
-            f"Daily drawdown: `{risk_state.daily_drawdown_pct * 100:.1f}%`\n"
-            f"Maximum allowed: `{max_dd_pct * 100:.1f}%`\n"
-            f"{status_note}"
+            f"⚠️ *RISK GUARD · `{risk_state.level.value}`*\n"
+            f"Daily DD `{risk_state.daily_drawdown_pct * 100:.1f}%` / `{max_dd_pct * 100:.1f}%` · *{posture}*"
         )
 
     @staticmethod
@@ -111,21 +122,16 @@ class SlackNotifier:
         symbols_cfg: dict[str, Any] | None = None,
     ) -> str:
         lines = [
-            "📡 *SQUEEZE TRADE MANAGEMENT ENGINE — MARKET PULSE*",
-            f"Mode: `{mode}` | Risk: `{risk_state.level.value}` | Analyzed: `{len(market_states)}` | Open Trades: `{len(open_positions)}`",
-            "",
+            f"📡 *MARKET PULSE* · Mode `{mode}` · Risk `{risk_state.level.value}` · Analyzed: `{len(market_states)}` · Open `{len(open_positions)}`",
         ]
         if not market_states:
-            lines.append("• No symbols hydrated yet.")
+            lines.append("No symbols active.")
             return "\n".join(lines)
 
         if len(market_states) <= 12:
             for sym, ms in sorted(market_states.items()):
-                sqz = "RELEASE" if ms.squeeze.sqz_fired else ms.squeeze_state.value.replace("SQUEEZE_", "")
-                lines.append(
-                    f"• `{sym}` @ `{ms.close:.4f}` | Squeeze: `{sqz}` | "
-                    f"Momentum: `{ms.momentum_state.value}` | Regime: `{ms.regime.value}`"
-                )
+                bias = "🟢 Bull" if "BULLISH" in ms.momentum_state.value else ("🔴 Bear" if "BEARISH" in ms.momentum_state.value else "⚪ Neutral")
+                lines.append(f"• `{sym}` `{format_price(ms.close)}` · {bias}")
             return "\n".join(lines)
 
         grouped: dict[str, list[MarketStateSnapshot]] = {}
@@ -134,17 +140,12 @@ class SlackNotifier:
             grouped.setdefault(grp, []).append(ms)
 
         for grp, items in sorted(grouped.items()):
-            sqz_on = sum(1 for s in items if s.squeeze_state.value == "SQUEEZE_ON")
-            fired = sum(1 for s in items if s.squeeze.sqz_fired)
             bull = sum(1 for s in items if "BULLISH" in s.momentum_state.value)
             bear = sum(1 for s in items if "BEARISH" in s.momentum_state.value)
-            lines.append(
-                f"• *{grp}* (`{len(items)}`): Squeeze ON `{sqz_on}` · Fired `{fired}` · Bull `{bull}` / Bear `{bear}`"
-            )
+            lines.append(f"• *{grp}* (`{len(items)}`): 🟢 {bull} Bull · 🔴 {bear} Bear")
 
         if open_positions:
-            lines.append("")
-            lines.append("*Active Exposure:* " + " · ".join(f"`{p.symbol}` {p.direction.value} ({p.unrealized_r():+.2f}R)" for p in open_positions[:8]))
+            lines.append("*Open:* " + " · ".join(f"`{p.symbol}` {p.direction.value} (`{p.unrealized_r():+.2f}R`)" for p in open_positions[:8]))
 
         return "\n".join(lines)[:2900]
 
@@ -157,6 +158,7 @@ class SlackNotifier:
         reply_broadcast: bool = False,
         blocks: list[dict[str, Any]] | None = None,
         meta: dict[str, Any] | None = None,
+        color: str | None = None,
     ) -> SlackDeliveryResult:
         target_channel = channel or self.settings.slack_channel
         self.sent_messages.append(
@@ -166,18 +168,27 @@ class SlackNotifier:
                 "thread_ts": thread_ts,
                 "reply_broadcast": reply_broadcast,
                 "blocks": blocks,
+                "color": color,
                 "meta": meta or {},
             }
         )
         if not self.settings.slack_enabled:
             return SlackDeliveryResult(ok=False, channel=target_channel, error="slack_disabled")
 
+        def _attach(payload: dict[str, Any]) -> None:
+            """Blocks inside a colour-bar attachment when a colour is given, else plain blocks."""
+            if not blocks:
+                return
+            if color:
+                payload["attachments"] = [{"color": color, "blocks": blocks}]
+            else:
+                payload["blocks"] = blocks
+
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
                 if self.settings.slack_webhook_url:
                     wh_payload: dict[str, Any] = {"text": text}
-                    if blocks:
-                        wh_payload["blocks"] = blocks
+                    _attach(wh_payload)
                     async with session.post(self.settings.slack_webhook_url, json=wh_payload) as resp:
                         ok = resp.status < 300
                         logger.info("Slack webhook delivery status=%s ok=%s", resp.status, ok)
@@ -185,8 +196,7 @@ class SlackNotifier:
                 if self.settings.slack_bot_token and target_channel:
                     headers = {"Authorization": f"Bearer {self.settings.slack_bot_token}"}
                     payload: dict[str, Any] = {"channel": target_channel, "text": text}
-                    if blocks:
-                        payload["blocks"] = blocks
+                    _attach(payload)
                     if thread_ts:
                         payload["thread_ts"] = thread_ts
                         if reply_broadcast:

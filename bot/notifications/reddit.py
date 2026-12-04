@@ -11,7 +11,9 @@ from typing import Any
 import aiohttp
 
 from bot.config.settings import NotificationSettings
+from bot.core.enums import TradeDirection
 from bot.core.models import ClosedTrade, ManagementEvent, MarketStateSnapshot, utc_now
+from bot.notifications.formatter import format_price
 
 logger = logging.getLogger(__name__)
 
@@ -49,29 +51,22 @@ class RedditPublisher:
 
     @staticmethod
     def build_trade_recap_post(trade: ClosedTrade, events: list[ManagementEvent] | None = None) -> tuple[str, str]:
-        title = (
-            f"[{trade.symbol}] Squeeze Trade Management Case Study: "
-            f"{trade.direction.value} ({trade.r_multiple:+.2f}R, {trade.exit_reason.value})"
-        )
-        actions_text = ", ".join(trade.management_actions) if trade.management_actions else "HOLD"
-        giveback = max(0.0, trade.mfe - trade.r_multiple)
-
-        body = (
-            f"### {trade.symbol} — Market & Management Breakdown\n\n"
-            "**1. WHAT HAPPENED**\n"
-            f"- Direction: `{trade.direction.value}` | Squeeze at Entry: `{trade.squeeze_state_at_entry}` "
-            f"→ Exit: `{trade.squeeze_state_at_exit}`\n"
-            f"- Outcome: `{trade.r_multiple:+.2f}R` over `{trade.bars_held}` bars (MFE: `{trade.mfe:+.2f}R`, MAE: `{trade.mae:+.2f}R`)\n\n"
-            "**2. WHY IT HAPPENED**\n"
-            f"- Entry momentum sensor (`Squeeze.pine`): `{trade.momentum_at_entry:+.4f}` → Exit: `{trade.momentum_at_exit:+.4f}`\n\n"
-            "**3. WHAT THE SYSTEM DID**\n"
-            f"- Active Management Policy: `{trade.policy.value}`\n"
-            f"- Management Actions Taken: `{actions_text}`\n\n"
-            "**4. WHY MANAGEMENT CHANGED**\n"
-            f"- Exit Trigger: `{trade.exit_reason.value}` | Attribution: `{trade.attribution_summary}`\n\n"
-            "**5. WHAT THE OUTCOME WAS**\n"
-            f"- Profit Surrendered from Peak: `{giveback:.2f}R` | Entry Quality: `{trade.entry_quality}` | Management Quality: `{trade.management_quality}`\n\n"
-            "_Note: Automated educational market-state & risk-management log. Trading carries risk and no outcomes are guaranteed._"
+        del events
+        emoji = "🏆" if trade.r_multiple > 0.05 else ("⚖️" if abs(trade.r_multiple) <= 0.05 else "🛡️")
+        action = "LONG" if trade.direction == TradeDirection.BUY else "SHORT"
+        mins = max(1, round(trade.duration_sec / 60.0))
+        entry_px = format_price(trade.entry)
+        exit_px = format_price(trade.exit)
+        title = f"{emoji} {action} · {trade.symbol} · {trade.r_multiple:+.2f}R ({trade.exit_reason.value})"
+        body = "\n".join(
+            [
+                f"### {emoji} {action} — `{trade.symbol}`",
+                f"**`{trade.r_multiple:+.2f}R` Settled** · `{mins}m` ({trade.bars_held} bars)",
+                "",
+                f"> **Result:** **`{trade.r_multiple:+.2f}R`** · `{trade.exit_reason.value}`  ",
+                f"> **Path:** `{entry_px}` ➜ **`{exit_px}`**  ",
+                f"> **Range:** Peak `{trade.mfe:+.2f}R` · Dip `{trade.mae:+.2f}R`",
+            ]
         )
         return sanitize_public_text(title), sanitize_public_text(body)
 
@@ -80,17 +75,15 @@ class RedditPublisher:
         market_states: dict[str, MarketStateSnapshot],
         symbols_cfg: dict[str, Any] | None = None,
     ) -> tuple[str, str]:
-        title = f"Squeeze Momentum Full-Universe Pulse ({len(market_states)} Deriv Instruments Analyzed)"
+        bull_total = sum(1 for ms in market_states.values() if "BULLISH" in ms.momentum_state.value)
+        bear_total = sum(1 for ms in market_states.values() if "BEARISH" in ms.momentum_state.value)
+        title = f"📡 Market Pulse · {len(market_states)} Instruments · 🟢 {bull_total} / 🔴 {bear_total}"
         if len(market_states) <= 12:
             rows = []
             for sym, ms in sorted(market_states.items()):
-                sqz = "RELEASE" if ms.squeeze.sqz_fired else ms.squeeze_state.value
-                rows.append(
-                    f"| `{sym}` | `{sqz}` | `{ms.momentum_state.value}` | "
-                    f"`{ms.regime.value}` | `{ms.squeeze.momentum_strength:.2f}` |"
-                )
-            table_hdr = "| Symbol | Squeeze State | Momentum State | Regime | Strength |\n|---|---|---|---|---|\n"
-            table = table_hdr + ("\n".join(rows) if rows else "| - | - | - | - | - |")
+                bias = "🟢 Bullish" if "BULLISH" in ms.momentum_state.value else ("🔴 Bearish" if "BEARISH" in ms.momentum_state.value else "⚪ Neutral")
+                rows.append(f"> `{sym}` · `{format_price(ms.close)}` · {bias}  ")
+            list_body = "\n".join(rows) if rows else "> No active symbols."
         else:
             grouped: dict[str, list[MarketStateSnapshot]] = {}
             for sym, ms in market_states.items():
@@ -98,28 +91,18 @@ class RedditPublisher:
                 grouped.setdefault(grp, []).append(ms)
             rows = []
             for grp, items in sorted(grouped.items()):
-                sqz_on = sum(1 for s in items if s.squeeze_state.value == "SQUEEZE_ON")
-                fired = sum(1 for s in items if s.squeeze.sqz_fired)
                 bull = sum(1 for s in items if "BULLISH" in s.momentum_state.value)
                 bear = sum(1 for s in items if "BEARISH" in s.momentum_state.value)
-                rows.append(f"| `{grp}` | {len(items)} | {sqz_on} | {fired} | {bull} / {bear} |")
-            table_hdr = "| Market Group | Analyzed | Squeeze ON | Fired | Bull / Bear |\n|---|---|---|---|---|\n"
-            table = table_hdr + ("\n".join(rows) if rows else "| - | 0 | 0 | 0 | 0 / 0 |")
+                rows.append(f"> **{grp}** (`{len(items)}`) · 🟢 {bull} Bull · 🔴 {bear} Bear  ")
+            list_body = "\n".join(rows) if rows else "> No active groups."
 
-        body = (
-            "### Automated `Squeeze.pine` Market-State Snapshot\n\n"
-            "**1. WHAT HAPPENED**\n"
-            f"The engine scanned `{len(market_states)}` active Deriv instruments across all available market groups "
-            "and evaluated LazyBear `Squeeze.pine` compression/expansion states.\n\n"
-            "**2. WHY IT HAPPENED**\n"
-            f"{table}\n\n"
-            "**3. WHAT THE SYSTEM DID**\n"
-            "Only symbols exhibiting verified squeeze release + aligned momentum acceleration outside abnormal volatility are promoted as trade signals.\n\n"
-            "**4. WHY MANAGEMENT CHANGED**\n"
-            "Dynamic lifecycle protection (`INITIAL_PROTECTION -> BREAKEVEN -> PROFIT_LOCK -> TRAILING -> MOMENTUM_DECAY`) activates automatically once any position opens.\n\n"
-            "**5. WHAT THE OUTCOME WAS**\n"
-            "Continuous closed-bar monitoring across all discovered markets is active.\n\n"
-            "_Note: Automated educational market-state & risk-management log. Trading carries risk and no outcomes are guaranteed._"
+        body = "\n".join(
+            [
+                f"### 📡 Market Pulse · {len(market_states)} Instruments",
+                f"🟢 **{bull_total} Bullish** · 🔴 **{bear_total} Bearish**",
+                "",
+                list_body.rstrip(),
+            ]
         )
         return sanitize_public_text(title), sanitize_public_text(body)
 

@@ -16,19 +16,34 @@ function fmtSigned(value: number, decimals: number): string {
   return `${value >= 0 ? '+' : ''}${fmtPx(value, decimals)}`;
 }
 
-function statusMeta(card: SignalCardPostData): { label: string; cls: string } {
+function formatTfCode(rawTf: string): string {
+  const clean = (rawTf || '')
+    .replace(/^v\d+\s*·\s*/i, '')
+    .trim()
+    .toUpperCase();
+  if (/^(M\d+|H\d+|D\d+)$/.test(clean)) return clean;
+  const m = clean.match(/^(\d+)M$/);
+  if (m) return `M${m[1]}`;
+  const h = clean.match(/^(\d+)H$/);
+  if (h) return `H${h[1]}`;
+  const d = clean.match(/^(\d+)D$/);
+  if (d) return `D${d[1]}`;
+  return clean || 'M15';
+}
+
+function statusMeta(card: SignalCardPostData): { label: string; cls: string; isActive: boolean } {
   const st = (card.status || 'ACTIVE').toUpperCase();
   const rSuffix = card.rLabel ? ` ${card.rLabel}` : '';
-  if (st === 'ACTIVE') return { label: '● ACTIVE', cls: 'st-active' };
-  if (st === 'TP1') return { label: `🎯 TP1${rSuffix}`, cls: 'st-win' };
-  if (st === 'TP2') return { label: `🥈 TP2${rSuffix}`, cls: 'st-win' };
-  if (st === 'TP3') return { label: `👑 TP3${rSuffix}`, cls: 'st-win' };
-  if (st.includes('TRAIL')) return { label: `📈 TRAIL${rSuffix}`, cls: 'st-win' };
-  if (st === 'BE' || st.includes('BREAKEVEN')) return { label: `🛡️ BE${rSuffix}`, cls: 'st-neutral' };
-  if (st === 'SL' || st.includes('STOP LOSS')) return { label: `🛑 SL${rSuffix}`, cls: 'st-loss' };
-  if (st.includes('EARLY')) return { label: `⚠️ EXIT${rSuffix}`, cls: 'st-warn' };
-  if (st.includes('TIME')) return { label: `⏱️ EXPIRY${rSuffix}`, cls: 'st-neutral' };
-  return { label: `${st}${rSuffix}`, cls: card.closed ? 'st-neutral' : 'st-active' };
+  if (st === 'ACTIVE') return { label: 'LIVE', cls: 'st-active', isActive: true };
+  if (st === 'TP1') return { label: `🎯 TP1${rSuffix}`, cls: 'st-win', isActive: false };
+  if (st === 'TP2') return { label: `🥈 TP2${rSuffix}`, cls: 'st-win', isActive: false };
+  if (st === 'TP3') return { label: `🏆 TP3${rSuffix}`, cls: 'st-win', isActive: false };
+  if (st.includes('TRAIL')) return { label: `📐 TRAIL${rSuffix}`, cls: 'st-win', isActive: false };
+  if (st === 'BE' || st.includes('BREAKEVEN')) return { label: `🛡️ BE${rSuffix}`, cls: 'st-neutral', isActive: false };
+  if (st === 'SL' || st.includes('STOP LOSS')) return { label: `🛑 SL${rSuffix}`, cls: 'st-loss', isActive: false };
+  if (st.includes('EARLY')) return { label: `⚠️ EXIT${rSuffix}`, cls: 'st-warn', isActive: false };
+  if (st.includes('TIME')) return { label: `⏱️ EXPIRY${rSuffix}`, cls: 'st-neutral', isActive: false };
+  return { label: `${st}${rSuffix}`, cls: card.closed ? 'st-neutral' : 'st-active', isActive: !card.closed };
 }
 
 function readInitialView(): 'inline' | 'detail' | 'calc' {
@@ -219,112 +234,165 @@ export function SignalCardView(): React.JSX.Element {
 
   const isLong = card.dir === 'LONG';
   const st = statusMeta(card);
+  const tfCode = formatTfCode(card.tf);
   const slDelta = card.sl - card.entry;
+  const riskDist = Math.abs(card.entry - card.sl);
+  const hasRisk = riskDist > 1e-12 && card.tp3 > 0;
   const hasLimit = Math.abs(card.limit - card.entry) > 1e-9;
+  const hasStrength = Boolean(card.grade) || card.score > 0;
+  const riskBarPct = hasRisk ? Math.max(16, Math.min(35, Math.round((1 / (1 + Math.max(0.5, card.r3))) * 100))) : 25;
 
-  // ---------- COMPACT FEED SUMMARY CARD (INLINE IN r/GlvnsOrg FEED) ----------
+  const isSingleTarget =
+    hasRisk && Math.abs(card.tp1 - card.tp2) < 1e-9 && Math.abs(card.tp2 - card.tp3) < 1e-9;
+
+  const movePct = (px: number): string => {
+    if (!Number.isFinite(card.entry) || card.entry <= 0) return '—';
+    const pct = ((px - card.entry) / card.entry) * 100;
+    return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+  };
+
+  const ladderRows: { key: string; kind: 'target' | 'entry' | 'stop'; label: string; price: number; tag: string; move: string }[] = [
+    { key: 'ENTRY', kind: 'entry', label: 'ENTRY', price: card.entry, tag: hasLimit ? 'LMT' : 'MKT', move: 'ANCHOR' },
+    { key: 'STOP', kind: 'stop', label: 'STOP', price: card.sl, tag: '-1.0R', move: movePct(card.sl) },
+  ];
+  if (hasRisk) {
+    if (isSingleTarget) {
+      ladderRows.push({
+        key: 'TARGET',
+        kind: 'target',
+        label: 'TARGET',
+        price: card.tp3,
+        tag: `+${card.r3.toFixed(1)}R`,
+        move: movePct(card.tp3),
+      });
+    } else {
+      ladderRows.push(
+        { key: 'TP1', kind: 'target', label: 'TP1', price: card.tp1, tag: `+${card.r1.toFixed(1)}R`, move: movePct(card.tp1) },
+        { key: 'TP2', kind: 'target', label: 'TP2', price: card.tp2, tag: `+${card.r2.toFixed(1)}R`, move: movePct(card.tp2) },
+        { key: 'TP3', kind: 'target', label: 'TP3', price: card.tp3, tag: `+${card.r3.toFixed(1)}R`, move: movePct(card.tp3) }
+      );
+    }
+  }
+  ladderRows.sort((a, b) => b.price - a.price);
+
+  const upperStatus = (card.status || 'ACTIVE').toUpperCase();
+  const reachedBe =
+    upperStatus.includes('BE') ||
+    upperStatus.includes('BREAKEVEN') ||
+    ['TP1', 'TP2', 'TP3'].includes(upperStatus) ||
+    upperStatus.includes('TRAIL');
+  const reachedLock = ['TP1', 'TP2', 'TP3'].includes(upperStatus) || upperStatus.includes('TRAIL');
+  const reachedTrail = ['TP2', 'TP3'].includes(upperStatus) || upperStatus.includes('TRAIL');
+  const pipeSteps = [
+    { label: 'ENTRY', done: true },
+    { label: 'BE', done: reachedBe },
+    { label: 'LOCK', done: reachedLock },
+    { label: 'TRAIL', done: reachedTrail },
+    { label: 'EXIT', done: Boolean(card.closed) },
+  ];
+
+  // ---------- COMPACT CHRONOGRAPH HORIZON CARD (INLINE IN r/GlvnsOrg FEED) ----------
   if (view === 'inline') {
     return (
-      <div className={`sc-shell sc-inline ${isLong ? 'is-long' : 'is-short'}`}>
+      <div className={`sc-shell sc-chronograph sc-inline ${isLong ? 'is-long' : 'is-short'} ${st.isActive ? 'is-live' : ''}`}>
         <div className="sc-header">
           <div className="sc-title-group">
             <span className={`sc-dir-pill ${isLong ? 'long' : 'short'}`}>
-              {isLong ? '▲ LONG' : '▼ SHORT'}
+              {isLong ? '🟢 LONG' : '🔴 SHORT'}
             </span>
             <span className="sc-name">{card.name}</span>
             <span className="sc-sym">{card.sym}</span>
           </div>
           <div className="sc-badge-group">
-            <span className="sc-grade-pill">
-              Grade {card.grade} · {card.score}/100
-            </span>
-            <span className={`sc-status-pill ${st.cls}`}>{st.label}</span>
-          </div>
-        </div>
-
-        <div className="sc-subbar">
-          <span
-            className="sc-ch-pill"
-            style={{ borderColor: `${card.chColor}88`, background: `${card.chColor}24` }}
-          >
-            {card.chLabel}
-          </span>
-          <span className="sc-meta-sep">•</span>
-          <span className="sc-trigger">{card.trigger}</span>
-          <span className="sc-meta-sep">•</span>
-          <span className="sc-meta-item">{card.tf}</span>
-          <span className="sc-meta-sep">•</span>
-          <span className="sc-meta-item">{card.timeUtc}</span>
-          <span className="sc-meta-sep">•</span>
-          <span className={`sc-edge-tag ${card.edge.includes('Proven') ? 'proven' : ''}`}>
-            {card.edge}
-          </span>
-        </div>
-
-        <div className="sc-plan-grid">
-          <div className="sc-tile tile-entry">
-            <div className="sc-tile-lbl">ENTRY (MKT)</div>
-            <div className="sc-tile-val">{fmtPx(card.entry, card.dec)}</div>
-            <div className="sc-tile-sub">
-              {hasLimit ? `Limit ${fmtPx(card.limit, card.dec)}` : 'Spot bar close'}
-            </div>
-          </div>
-
-          <div className="sc-tile tile-sl">
-            <div className="sc-tile-lbl">STOP LOSS</div>
-            <div className="sc-tile-val">{fmtPx(card.sl, card.dec)}</div>
-            <div className="sc-tile-sub">
-              {fmtSigned(slDelta, card.dec)}
-              {card.atrMult ? ` · ${card.atrMult}` : ''}
-            </div>
-          </div>
-
-          <div className="sc-tile tile-tp">
-            <div className="sc-tile-lbl">TP1 · {card.r1.toFixed(2)}R</div>
-            <div className="sc-tile-val">{fmtPx(card.tp1, card.dec)}</div>
-            <div className="sc-tile-sub">Bank {card.tp1Bank}% · SL→BE</div>
-          </div>
-
-          <div className="sc-tile tile-tp">
-            <div className="sc-tile-lbl">TP2 · {card.r2.toFixed(2)}R</div>
-            <div className="sc-tile-val">{fmtPx(card.tp2, card.dec)}</div>
-            <div className="sc-tile-sub">Bank {card.tp2Bank}% · SL→TP1</div>
-          </div>
-
-          <div className="sc-tile tile-tp3">
-            <div className="sc-tile-lbl">TP3 · {card.r3.toFixed(2)}R</div>
-            <div className="sc-tile-val">{fmtPx(card.tp3, card.dec)}</div>
-            <div className="sc-tile-sub">Trail {card.tp3Bank}% runner</div>
-          </div>
-        </div>
-
-        <div className="sc-info-strip">
-          <div className="sc-info-cell">
-            <span className="sc-info-k">Regime</span>
-            <span className="sc-info-v">{card.regime}</span>
-          </div>
-          <div className="sc-info-cell">
-            <span className="sc-info-k">Risk &amp; Horizon</span>
-            <span className="sc-info-v">
-              ≤ {card.sizeMult.toFixed(2)}% eq · {card.riskPct.toFixed(2)}% stop · {card.horizon || '480m'}
+            <span className="sc-tf-pill">{tfCode}</span>
+            {hasStrength && (
+              <span className="sc-grade-pill">
+                {card.grade ? `${card.grade}` : ''}
+                {card.grade && card.score > 0 ? ' · ' : ''}
+                {card.score > 0 ? `${card.score}/100` : ''}
+              </span>
+            )}
+            <span className={`sc-status-pill ${st.cls}`}>
+              {st.isActive && <span className="sc-live-dot" aria-hidden="true" />}
+              {st.label}
             </span>
           </div>
-          <div className="sc-info-cell">
-            <span className="sc-info-k">Confluence</span>
-            <span className="sc-info-v">{card.confluence || card.session}</span>
+        </div>
+
+        <div className="sc-cockpit">
+          <div className="sc-ladder" aria-label="Elevation matrix">
+            <div className="sc-ladder-head">
+              <span>ELEVATION MATRIX</span>
+              <span className="sc-ladder-sub">{isSingleTarget ? 'FIXED TARGET' : 'EST. TARGETS'}</span>
+            </div>
+            {ladderRows.map((row, idx) => (
+              <div key={row.key} className={`sc-ladder-row is-${row.kind}`} style={{ animationDelay: `${idx * 35}ms` }}>
+                <span className="sc-ladder-lhs">
+                  <span className={`sc-ladder-dot ${row.kind}`} aria-hidden="true" />
+                  <span className="sc-ladder-lbl">{row.label}</span>
+                </span>
+                <span className="sc-ladder-px">{fmtPx(row.price, card.dec)}</span>
+                <span className={`sc-ladder-tag ${row.kind}`}>{row.tag}</span>
+                <span className={`sc-ladder-move ${row.kind}`}>{row.move}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="sc-telemetry">
+            <div className="sc-rr-panel">
+              <div className="sc-rr-head">
+                <span className="sc-rr-risk-txt">HORIZON · RISK 1R</span>
+                <span className="sc-rr-reward-txt">
+                  {hasRisk ? `REWARD +${card.r3.toFixed(1)}R` : 'DYNAMIC'}
+                </span>
+              </div>
+              <div className="sc-rr-track" aria-label="Horizon beam geometry">
+                <div className="sc-rr-risk" style={{ width: `${riskBarPct}%` }} />
+                <div className="sc-rr-anchor" />
+                <div
+                  className={`sc-rr-reward ${st.isActive ? 'is-animated' : ''}`}
+                  style={{ width: `${100 - riskBarPct}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="sc-kpi-pair">
+              <div className="sc-kpi-box">
+                <span className="sc-tile-lbl">R : R HORIZON</span>
+                <span className="sc-kpi-val gold">{hasRisk ? `1 : ${card.r3.toFixed(1)}` : '—'}</span>
+              </div>
+              <div className="sc-kpi-box">
+                <span className="sc-tile-lbl">STOP WIDTH</span>
+                <span className="sc-kpi-val sl">
+                  {card.riskPct > 0 ? `-${card.riskPct.toFixed(2)}%` : fmtSigned(slDelta, card.dec)}
+                </span>
+              </div>
+            </div>
+
+            <div className="sc-pipe" aria-label="Flight plan progression">
+              {pipeSteps.map((step, i) => (
+                <React.Fragment key={step.label}>
+                  {i > 0 && <span className={`sc-pipe-line ${step.done ? 'is-done' : ''}`} />}
+                  <span className={`sc-pipe-step ${step.done ? 'is-done' : ''}`}>
+                    <span className="sc-pipe-node" />
+                    <span className="sc-pipe-lbl">{step.label}</span>
+                  </span>
+                </React.Fragment>
+              ))}
+            </div>
           </div>
         </div>
 
         <div className="sc-footer">
           <div className="sc-btn-group">
             <button className="sc-btn primary" onClick={(e) => openExpanded(e, 'detail')}>
-              📋 Full Breakdown
+              ◈ Analysis
             </button>
             <button className="sc-btn" onClick={(e) => openExpanded(e, 'calc')}>
               🧮 Size Calc
             </button>
           </div>
-          <span className="sc-foot-hint">💬 Live TP/SL updates in comments</span>
+          <span className="sc-foot-hint">◈ Live thread telemetry</span>
         </div>
       </div>
     );
@@ -335,15 +403,23 @@ export function SignalCardView(): React.JSX.Element {
     <div className={`sc-shell sc-expanded ${isLong ? 'is-long' : 'is-short'}`}>
       <div className="sc-exp-topbar">
         <div className="sc-title-group">
-          <span className={`sc-dir-pill ${isLong ? 'long' : 'short'}`}>
-            {isLong ? '▲ LONG' : '▼ SHORT'}
-          </span>
-          <span className="sc-name">{card.name}</span>
-          <span className="sc-sym">{card.sym}</span>
-          <span className="sc-grade-pill">
-            Grade {card.grade} · {card.score}/100
-          </span>
-          <span className={`sc-status-pill ${st.cls}`}>{st.label}</span>
+            <span className={`sc-dir-pill ${isLong ? 'long' : 'short'}`}>
+              {isLong ? '🟢 LONG' : '🔴 SHORT'}
+            </span>
+            <span className="sc-name">{card.name}</span>
+            <span className="sc-sym">{card.sym}</span>
+            <span className="sc-tf-pill">{tfCode}</span>
+            {hasStrength && (
+              <span className="sc-grade-pill">
+                {card.grade ? `Grade ${card.grade}` : ''}
+                {card.grade && card.score > 0 ? ' · ' : ''}
+                {card.score > 0 ? `${card.score}/100` : ''}
+              </span>
+            )}
+            <span className={`sc-status-pill ${st.cls}`}>
+              {st.isActive && <span className="sc-live-dot" aria-hidden="true" />}
+              {st.label}
+            </span>
         </div>
         <button className="sc-btn" onClick={closeExpanded}>
           ✕ Close
