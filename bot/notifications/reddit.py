@@ -21,6 +21,8 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)(token|secret|password|api_key|app_id|authorization)\s*[:=]\s*\S+"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]+\b"),
     re.compile(r"https?://[^\s]+/webhooks/[^\s]+", re.IGNORECASE),
+    re.compile(r"https?://chat\.googleapis\.com/[^\s]+(?:key=|token=)[^\s]+", re.IGNORECASE),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"\b(?:account\s*balance|balance)\s*[:=]\s*\$?[0-9,]+(?:\.[0-9]+)?", re.IGNORECASE),
     re.compile(r"\bguarantee[ds]?\s+profit", re.IGNORECASE),
 )

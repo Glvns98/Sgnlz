@@ -710,7 +710,7 @@ def test_orchestrator_round_robin_and_backoff(tmp_path) -> None:
             "storage": base_settings.storage.model_copy(update={"sqlite_path": str(tmp_path / "rr.db")}),
             "logging": base_settings.logging.model_copy(update={"json_log_path": str(tmp_path / "rr.jsonl")}),
             "notifications": base_settings.notifications.model_copy(
-                update={"slack_enabled": False, "stoat_enabled": False, "reddit_enabled": False}
+                update={"slack_enabled": False, "gchat_enabled": False, "reddit_enabled": False}
             ),
         }
     )

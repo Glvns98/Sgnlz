@@ -1,4 +1,4 @@
-"""Editorial typographic notification design system for Slack & Reddit.
+"""Editorial typographic notification design system for Slack, Google Chat & Reddit.
 
 Design principles (shared across every surface):
   * MOBILE-FIRST TEXT   - zero Markdown tables, zero Slack table blocks, zero ASCII art
@@ -12,6 +12,7 @@ Only real engine values are rendered. Estimated targets are always labelled as e
 
 from __future__ import annotations
 
+import html
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -54,6 +55,69 @@ _HEALTH_COLORS = {
     "🔴 Critical": COLOR_CRITICAL,
 }
 
+# Light/dark-safe high-contrast palette for Google Chat Cards v2 <font color="...">
+_GCHAT_LONG = "#00B377"
+_GCHAT_SHORT = "#E53955"
+_GCHAT_BLUE = "#0284C7"
+_GCHAT_PROTECTED = "#059669"
+_GCHAT_WATCH = "#D97706"
+_GCHAT_PRESSURE = "#EA580C"
+_GCHAT_CRITICAL = "#DC2626"
+_GCHAT_WIN = "#CA8A04"
+_GCHAT_SCRATCH = "#64748B"
+_GCHAT_LOSS = "#B83B5E"
+
+_GCHAT_HEALTH_COLORS = {
+    "💚 Protected": _GCHAT_PROTECTED,
+    "🛡️ Risk-Free": _GCHAT_BLUE,
+    "🟢 Healthy": _GCHAT_LONG,
+    "🟡 Watch": _GCHAT_WATCH,
+    "🟠 Pressure": _GCHAT_PRESSURE,
+    "🔴 Critical": _GCHAT_CRITICAL,
+}
+
+
+def _gchat_esc(value: str) -> str:
+    return html.escape(str(value), quote=False)
+
+
+def _gchat_font(text: str, hex_color: str, *, bold: bool = False) -> str:
+    escaped = _gchat_esc(text)
+    inner = f"<b>{escaped}</b>" if bold else escaped
+    return f'<font color="{hex_color}">{inner}</font>'
+
+
+def _stage_trail_html(stage_idx: int) -> str:
+    stages = ("Entry", "BE", "Lock", "Trail", "Exit")
+    idx = max(0, min(len(stages) - 1, stage_idx))
+    return " › ".join(f"<b>{s}</b>" if i == idx else s for i, s in enumerate(stages))
+
+
+def _gchat_col_item(widgets: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "horizontalSizeStyle": "FILL_AVAILABLE_SPACE",
+        "horizontalAlignment": "START",
+        "verticalAlignment": "CENTER",
+        "widgets": widgets,
+    }
+
+
+def _gchat_metric_tile(
+    top_label: str,
+    html_text: str,
+    bottom_label: str,
+    icon_name: str,
+) -> dict[str, Any]:
+    return {
+        "decoratedText": {
+            "topLabel": top_label,
+            "text": html_text,
+            "bottomLabel": bottom_label,
+            "startIcon": {"materialIcon": {"name": icon_name}},
+            "wrapText": True,
+        }
+    }
+
 
 def _symbol_label(symbol: str, description: str) -> str:
     desc = normalize_symbol_description(symbol, description)
@@ -72,8 +136,8 @@ class TradeOpenedBundle:
     slack_text: str
     slack_blocks: list[dict[str, Any]]
     slack_color: str = COLOR_LONG
-    stoat_content: str = ""
-    stoat_embeds: list[dict[str, Any]] = field(default_factory=list)
+    gchat_text: str = ""
+    gchat_cards: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -82,8 +146,8 @@ class CommentBundle:
     slack_text: str
     slack_blocks: list[dict[str, Any]]
     slack_color: str = COLOR_LONG
-    stoat_content: str = ""
-    stoat_embeds: list[dict[str, Any]] = field(default_factory=list)
+    gchat_text: str = ""
+    gchat_cards: list[dict[str, Any]] = field(default_factory=list)
 
 
 def score_and_grade(confidence: float) -> tuple[int, str]:
@@ -507,35 +571,139 @@ def build_trade_opened_bundle(
     if has_strength:
         slack_parts.append(f"{grade_badge} ({score}/100)")
 
-    # ---- Stoat (Clean CommonMark + SendableEmbed) ----
-    stoat_quote_lines = [f"> {quote_hdr}"]
+    # ---- Google Chat (MD3 Multi-Column Cards v2 + compact push text) ----
+    gchat_sub_bits = [tf_code]
+    if is_et2:
+        prog_pct = round(float(signal.metadata.get("bar_progress", 1.0)) * 100)
+        gchat_sub_bits.append(
+            f"PROVISIONAL ({prog_pct}% FORMING {tf_code})" if sig_status == "PROVISIONAL" else f"CONFIRMED (CLOSED {tf_code})"
+        )
+        if signal.metadata.get("entry_style"):
+            gchat_sub_bits.append(str(signal.metadata["entry_style"]))
+    if has_strength:
+        gchat_sub_bits.append(f"{grade_badge} {score}/100")
+    if rr_txt:
+        gchat_sub_bits.append(f"R:R {rr_txt}")
+    gchat_sub_bits.append(utc_str)
+
+    gchat_hero_widgets: list[dict[str, Any]] = [
+        {
+            "columns": {
+                "columnItems": [
+                    _gchat_col_item(
+                        [
+                            _gchat_metric_tile(
+                                "ENTRY PRICE",
+                                _gchat_font(entry_px, _GCHAT_BLUE, bold=True),
+                                f"Market · {tf_code}",
+                                "my_location",
+                            )
+                        ]
+                    ),
+                    _gchat_col_item(
+                        [
+                            _gchat_metric_tile(
+                                "PROTECTIVE STOP",
+                                _gchat_font(format_price(sl), _GCHAT_CRITICAL, bold=True),
+                                f"-1.0R ({_move_pct_str(sl, entry)})",
+                                "shield",
+                            )
+                        ]
+                    ),
+                ]
+            }
+        }
+    ]
+    if tp_px is not None or has_strength:
+        left_tile = (
+            _gchat_metric_tile(
+                "TOP TARGET (EST.)" if estimated else "FIXED TARGET",
+                _gchat_font(format_price(tp_px), _GCHAT_LONG, bold=True),
+                f"R:R {rr_txt} ({_move_pct_str(tp_px, entry)})" if rr_txt else _move_pct_str(tp_px, entry),
+                "flag",
+            )
+            if tp_px is not None
+            else _gchat_metric_tile("EXECUTION", "<b>Dynamic Exit</b>", tf_code, "flag")
+        )
+        right_tile = (
+            _gchat_metric_tile(
+                "SIGNAL QUALITY",
+                _gchat_font(f"{grade_badge} · {score}/100", _GCHAT_WIN, bold=True),
+                symbol_cfg.reddit_flair,
+                "bolt",
+            )
+            if has_strength
+            else _gchat_metric_tile("SIGNAL STATUS", f"<b>{_gchat_esc(sig_status)}</b>", symbol_cfg.reddit_flair, "bolt")
+        )
+        gchat_hero_widgets.append(
+            {"columns": {"columnItems": [_gchat_col_item([left_tile]), _gchat_col_item([right_tile])]}}
+        )
+
+    gchat_ladder_lines: list[str] = []
     for label, price, r_str in rows:
         px_str = format_price(price)
         pct_str = _move_pct_str(price, entry)
         if label == "ENTRY":
-            stoat_quote_lines.append(f"> **📍 ENTRY · `{px_str}`** · Market")
+            gchat_ladder_lines.append(
+                f"📍 {_gchat_font('ENTRY', _GCHAT_BLUE, bold=True)} · <b>{_gchat_esc(px_str)}</b> · <i>Market</i>"
+            )
         elif label == "STOP":
-            stoat_quote_lines.append(f"> 🛑 **STOP** · `{px_str}` · `{r_str}` ({pct_str})")
+            gchat_ladder_lines.append(
+                f"🛑 {_gchat_font('STOP', _GCHAT_CRITICAL, bold=True)} · <b>{_gchat_esc(px_str)}</b> · {_gchat_esc(r_str)} ({_gchat_esc(pct_str)})"
+            )
         else:
             role = _TARGET_ROLE.get(label, "Target")
-            stoat_quote_lines.append(f"> 🎯 **{label}** · `{px_str}` · `{r_str}` ({pct_str}) · {role}")
+            gchat_ladder_lines.append(
+                f"🎯 {_gchat_font(label, _GCHAT_LONG, bold=True)} · <b>{_gchat_esc(px_str)}</b> · {_gchat_esc(r_str)} ({_gchat_esc(pct_str)}) · <i>{_gchat_esc(role)}</i>"
+            )
 
-    stoat_desc_lines = [
-        " · ".join(meta_pills),
-        "",
-        "\n".join(stoat_quote_lines),
-        "",
-        f"**Stage:** {_stage_trail(0, reddit=True)}",
-        f"*{est_note} · Live updates follow as replies · ID: `{position.trade_id}`*",
-    ]
-    stoat_content = f"{emoji} **{dir_label}** · {desc} (`{position.symbol}`) · `{tf_code}`"
-    stoat_embeds = [
+    gchat_section_hdr = (
+        "PRICE LADDER · EST. TARGETS"
+        if (targets and estimated)
+        else ("PRICE LADDER · FIXED TARGET" if targets else "TRADE PLAN")
+    )
+    gchat_cards: list[dict[str, Any]] = [
         {
-            "title": f"{emoji} {dir_label} · {desc} ({position.symbol})"[:100],
-            "description": "\n".join(stoat_desc_lines)[:1950],
-            "colour": _direction_color(position.direction),
+            "cardId": f"open-{position.trade_id}"[:64],
+            "card": {
+                "header": {
+                    "title": f"{emoji} {dir_label} · {desc} ({position.symbol})",
+                    "subtitle": " · ".join(gchat_sub_bits),
+                },
+                "sections": [
+                    {"widgets": gchat_hero_widgets},
+                    {
+                        "header": gchat_section_hdr,
+                        "widgets": [
+                            {"textParagraph": {"text": "<br>".join(gchat_ladder_lines)}},
+                        ],
+                    },
+                    {
+                        "widgets": [
+                            {
+                                "decoratedText": {
+                                    "startIcon": {"materialIcon": {"name": "timeline"}},
+                                    "topLabel": "STAGE PROGRESSION",
+                                    "text": _stage_trail_html(0),
+                                    "bottomLabel": f"{est_note} · Live updates in thread · {symbol_cfg.reddit_flair} · ID: {position.trade_id}",
+                                    "wrapText": True,
+                                }
+                            }
+                        ],
+                    },
+                ],
+            },
         }
     ]
+
+    gchat_text_parts = [
+        f"{emoji} *{dir_label}* · {desc} (`{position.symbol}`) · {tf_code}",
+        f"Entry `{entry_px}` · SL `{format_price(sl)}`",
+    ]
+    if tp_px is not None and rr_txt:
+        gchat_text_parts.append(f"{'Est. TP' if estimated else 'TP'} `{format_price(tp_px)}` ({rr_txt})")
+    if has_strength:
+        gchat_text_parts.append(f"{grade_badge} (`{score}/100`)")
 
     return TradeOpenedBundle(
         title=title,
@@ -543,8 +711,8 @@ def build_trade_opened_bundle(
         slack_text=" · ".join(slack_parts),
         slack_blocks=blocks,
         slack_color=_direction_color(position.direction),
-        stoat_content=stoat_content,
-        stoat_embeds=stoat_embeds,
+        gchat_text=" · ".join(gchat_text_parts),
+        gchat_cards=gchat_cards,
     )
 
 
@@ -670,34 +838,75 @@ def build_management_comment_bundle(
     ]
 
     slack_text = f"{icon} {action_title} · {sym_plain} · {cur:+.2f}R · {health} · Stop {old_px} ➜ {new_px}"
-    stoat_color = _HEALTH_COLORS.get(health, COLOR_PROTECTED)
-    stoat_desc = "\n".join(
-        [
-            f"**`{cur:+.2f}R`** · {health} · `{dur_str}`",
-            "",
-            f"> **Price:** `{cur_px}` (`{cur:+.2f}R`) · Entry `{entry_px}`",
-            f"> **Stop:** `{old_px}` ➜ **`{new_px}`** · Locked **`{locked:+.2f}R`**",
-            f"> **Peak:** `{event.mfe_r:+.2f}R` · **Next:** {next_str}",
-            "",
-            f"**Stage:** {_stage_trail(stage_idx, reddit=True)}",
-            f"*Live position update · ID: `{position.trade_id}`*",
-        ]
-    )
-    stoat_content = f"{icon} **{action_title}** · {desc} (`{position.symbol}`) · `{cur:+.2f}R`"
-    stoat_embeds = [
+    health_color_hex = _HEALTH_COLORS.get(health, COLOR_PROTECTED)
+
+    gchat_pnl_color = _GCHAT_LONG if cur >= 0 else _GCHAT_WATCH
+    gchat_lock_color = _GCHAT_PROTECTED if locked > 0.05 else _GCHAT_BLUE
+    gchat_cards: list[dict[str, Any]] = [
         {
-            "title": f"{icon} {action_title} · {sym_plain}"[:100],
-            "description": stoat_desc[:1950],
-            "colour": stoat_color,
+            "cardId": f"mgmt-{event.event_id}"[:64],
+            "card": {
+                "header": {
+                    "title": f"{icon} {action_title} · {emoji} {dir_label} · {sym_plain}",
+                    "subtitle": f"{cur:+.2f}R · {health} · {dur_str}",
+                },
+                "sections": [
+                    {
+                        "widgets": [
+                            {
+                                "columns": {
+                                    "columnItems": [
+                                        _gchat_col_item(
+                                            [
+                                                _gchat_metric_tile(
+                                                    "LIVE PRICE",
+                                                    f"<b>{_gchat_esc(cur_px)}</b> ({_gchat_font(f'{cur:+.2f}R', gchat_pnl_color, bold=True)})",
+                                                    f"Entry {entry_px} · Peak {event.mfe_r:+.2f}R",
+                                                    "monitoring",
+                                                )
+                                            ]
+                                        ),
+                                        _gchat_col_item(
+                                            [
+                                                _gchat_metric_tile(
+                                                    "STOP UPDATED",
+                                                    f"{_gchat_esc(old_px)} ➜ {_gchat_font(new_px, gchat_lock_color, bold=True)}",
+                                                    f"Locked {locked:+.2f}R",
+                                                    "verified_user",
+                                                )
+                                            ]
+                                        ),
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "widgets": [
+                            {
+                                "decoratedText": {
+                                    "startIcon": {"materialIcon": {"name": "timeline"}},
+                                    "topLabel": f"NEXT: {next_plain}",
+                                    "text": _stage_trail_html(stage_idx),
+                                    "bottomLabel": f"Live position update · {dur_str} · ID: {position.trade_id}",
+                                    "wrapText": True,
+                                }
+                            }
+                        ]
+                    },
+                ],
+            },
         }
     ]
+    gchat_text = f"{icon} *{action_title}* · {sym_plain} · `{cur:+.2f}R` · {health} · Stop `{old_px}` ➜ `{new_px}`"
+
     return CommentBundle(
         reddit_markdown=reddit_md,
         slack_text=slack_text,
         slack_blocks=slack_blocks,
-        slack_color=stoat_color,
-        stoat_content=stoat_content,
-        stoat_embeds=stoat_embeds,
+        slack_color=health_color_hex,
+        gchat_text=gchat_text,
+        gchat_cards=gchat_cards,
     )
 
 
@@ -801,34 +1010,78 @@ def build_position_warning_comment_bundle(
         f"{headline} · {sym_plain} · {cur:+.2f}R · {health} · "
         f"Protective SL {stop_px} ({remaining_to_stop_r:.2f}R buffer)"
     )
-    stoat_color = _HEALTH_COLORS.get(health, COLOR_WATCH)
-    stoat_desc = "\n".join(
-        [
-            f"**`{cur:+.2f}R`** · {health} · Buffer **`{remaining_to_stop_r:.2f}R`** · `{dur_str}`",
-            "",
-            f"> **Price:** `{cur_px}` (`{cur:+.2f}R`) · Entry `{entry_px}`",
-            f"> **Protective SL:** `{stop_px}` (`{stop_r:+.2f}R`) · Buffer **`{remaining_to_stop_r:.2f}R`**",
-            f"> **Range:** Peak `{position.mfe_r:+.2f}R` · Dip `{position.mae_r:+.2f}R`",
-            "",
-            f"**Stage:** {_stage_trail(stage_idx, reddit=True)}",
-            f"*Position active · ID: `{position.trade_id}`*",
-        ]
-    )
-    stoat_content = f"{headline} · {desc} (`{position.symbol}`) · `{cur:+.2f}R`"
-    stoat_embeds = [
+    warn_color = _HEALTH_COLORS.get(health, COLOR_WATCH)
+
+    gchat_warn_color = _GCHAT_HEALTH_COLORS.get(health, _GCHAT_WATCH)
+    gchat_cur_color = _GCHAT_LONG if cur >= 0 else gchat_warn_color
+    gchat_cards: list[dict[str, Any]] = [
         {
-            "title": f"{headline} · {sym_plain}"[:100],
-            "description": stoat_desc[:1950],
-            "colour": stoat_color,
+            "cardId": f"warn-{position.trade_id}-{warning_kind.lower()}-{position.bars_held}"[:64],
+            "card": {
+                "header": {
+                    "title": f"{headline} · {emoji} {dir_label} · {sym_plain}",
+                    "subtitle": f"{cur:+.2f}R · {health} · Buffer {remaining_to_stop_r:.2f}R · {dur_str}",
+                },
+                "sections": [
+                    {
+                        "widgets": [
+                            {
+                                "columns": {
+                                    "columnItems": [
+                                        _gchat_col_item(
+                                            [
+                                                _gchat_metric_tile(
+                                                    "LIVE MARK",
+                                                    f"<b>{_gchat_esc(cur_px)}</b> ({_gchat_font(f'{cur:+.2f}R', gchat_cur_color, bold=True)})",
+                                                    f"Entry {entry_px} · Dip {position.mae_r:+.2f}R",
+                                                    "warning",
+                                                )
+                                            ]
+                                        ),
+                                        _gchat_col_item(
+                                            [
+                                                _gchat_metric_tile(
+                                                    "PROTECTIVE SL",
+                                                    f"<b>{_gchat_esc(stop_px)}</b> ({_gchat_esc(f'{stop_r:+.2f}R')})",
+                                                    f"Buffer {remaining_to_stop_r:.2f}R · Peak {position.mfe_r:+.2f}R",
+                                                    "shield",
+                                                )
+                                            ]
+                                        ),
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "widgets": [
+                            {
+                                "decoratedText": {
+                                    "startIcon": {"materialIcon": {"name": "timeline"}},
+                                    "topLabel": "STAGE PROGRESSION",
+                                    "text": _stage_trail_html(stage_idx),
+                                    "bottomLabel": f"Position active · {dur_str} · ID: {position.trade_id}",
+                                    "wrapText": True,
+                                }
+                            }
+                        ]
+                    },
+                ],
+            },
         }
     ]
+    gchat_text = (
+        f"*{headline}* · {sym_plain} · `{cur:+.2f}R` · {health} · "
+        f"Protective SL `{stop_px}` (`{remaining_to_stop_r:.2f}R` buffer)"
+    )
+
     return CommentBundle(
         reddit_markdown=reddit_md,
         slack_text=slack_text,
         slack_blocks=slack_blocks,
-        slack_color=stoat_color,
-        stoat_content=stoat_content,
-        stoat_embeds=stoat_embeds,
+        slack_color=warn_color,
+        gchat_text=gchat_text,
+        gchat_cards=gchat_cards,
     )
 
 
@@ -924,31 +1177,76 @@ def build_trade_closed_comment_bundle(
     ]
 
     slack_text = f"{headline} · {sym_plain} · {exit_label}"
-    stoat_desc = "\n".join(
-        [
-            " · ".join(sub_parts),
-            "",
-            f"> **Result:** **`{r:+.2f}R`** · {exit_label}",
-            f"> **Path:** `{entry_px}` ➜ **`{exit_px}`**",
-            f"> **Range:** Peak `{trade.mfe:+.2f}R` · Dip `{trade.mae:+.2f}R` · `{dur_str}` ({trade.bars_held} bars)",
-            "",
-            f"**Stage:** {_stage_trail(4, reddit=True)}",
-            f"*Trade settled · ID: `{trade.trade_id}`*",
-        ]
-    )
-    stoat_content = f"{headline} · {desc} (`{trade.symbol}`) · {exit_label}"
-    stoat_embeds = [
+
+    gchat_verdict_color = _GCHAT_WIN if r > 0.05 else (_GCHAT_SCRATCH if abs(r) <= 0.05 else _GCHAT_LOSS)
+    gchat_sub_parts = [exit_label]
+    if capture_pct is not None:
+        gchat_sub_parts.append(f"{capture_pct}% peak capture")
+    gchat_sub_parts.append(dur_str)
+    gchat_verdict_icon = "emoji_events" if r > 0.05 else ("balance" if abs(r) <= 0.05 else "shield")
+    gchat_cards: list[dict[str, Any]] = [
         {
-            "title": f"{headline} · {sym_plain}"[:100],
-            "description": stoat_desc[:1950],
-            "colour": color,
+            "cardId": f"close-{trade.trade_id}"[:64],
+            "card": {
+                "header": {
+                    "title": f"{headline} · {emoji} {dir_label} · {sym_plain}",
+                    "subtitle": " · ".join(gchat_sub_parts),
+                },
+                "sections": [
+                    {
+                        "widgets": [
+                            {
+                                "columns": {
+                                    "columnItems": [
+                                        _gchat_col_item(
+                                            [
+                                                _gchat_metric_tile(
+                                                    "FINAL RESULT",
+                                                    _gchat_font(f"{r:+.2f}R", gchat_verdict_color, bold=True),
+                                                    exit_label,
+                                                    gchat_verdict_icon,
+                                                )
+                                            ]
+                                        ),
+                                        _gchat_col_item(
+                                            [
+                                                _gchat_metric_tile(
+                                                    "EXECUTION PATH",
+                                                    f"<b>{_gchat_esc(entry_px)}</b> ➜ <b>{_gchat_esc(exit_px)}</b>",
+                                                    f"Peak {trade.mfe:+.2f}R · Dip {trade.mae:+.2f}R",
+                                                    "swap_horiz",
+                                                )
+                                            ]
+                                        ),
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "widgets": [
+                            {
+                                "decoratedText": {
+                                    "startIcon": {"materialIcon": {"name": "flag"}},
+                                    "topLabel": f"DURATION: {dur_str} ({trade.bars_held} bars)",
+                                    "text": _stage_trail_html(4),
+                                    "bottomLabel": f"Trade settled · ID: {trade.trade_id}",
+                                    "wrapText": True,
+                                }
+                            }
+                        ]
+                    },
+                ],
+            },
         }
     ]
+    gchat_text = f"*{headline}* · {sym_plain} · {exit_label}"
+
     return CommentBundle(
         reddit_markdown=reddit_md,
         slack_text=slack_text,
         slack_blocks=slack_blocks,
         slack_color=color,
-        stoat_content=stoat_content,
-        stoat_embeds=stoat_embeds,
+        gchat_text=gchat_text,
+        gchat_cards=gchat_cards,
     )

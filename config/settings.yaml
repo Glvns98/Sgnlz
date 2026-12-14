@@ -81,15 +81,17 @@ notifications:
   slack_bot_token: ${SLACK_BOT_TOKEN}
   slack_channel: C09C9FGM8QY
   slack_webhook_url: ${SLACK_WEBHOOK_URL}
-  stoat_enabled: true
-  stoat_api_base_url: https://api.stoat.chat
-  stoat_bot_token: ${STOAT_BOT_TOKEN}
-  stoat_channel: 01M9TZ987VTR9DNK3P2K50K8HT
-  stoat_webhook_url: ${STOAT_WEBHOOK_URL}
-  stoat_channel_webhooks_json: ${STOAT_CHANNEL_WEBHOOKS_JSON}
-  stoat_delivery_mode: webhook_first
-  min_stoat_priority: NOTICE
-  stoat_alert_mention: ${STOAT_ALERT_MENTION}
+  gchat_enabled: true
+  gchat_api_base_url: https://chat.googleapis.com/v1
+  gchat_service_account_file: ${GOOGLE_CHAT_SERVICE_ACCOUNT_FILE}
+  gchat_service_account_json: ${GOOGLE_CHAT_SERVICE_ACCOUNT_JSON}
+  gchat_space: ${GOOGLE_CHAT_SPACE}
+  gchat_spaces_json: ${GOOGLE_CHAT_SPACES_JSON}
+  gchat_webhook_url: ${GOOGLE_CHAT_WEBHOOK_URL}
+  gchat_channel_webhooks_json: ${GOOGLE_CHAT_WEBHOOKS_JSON}
+  gchat_delivery_mode: api_first
+  min_gchat_priority: NOTICE
+  gchat_alert_mention: ${GOOGLE_CHAT_ALERT_MENTION}
   reddit_enabled: true
   reddit_subreddit: ${REDDIT_SUBREDDIT}
   reddit_client_id: ${REDDIT_CLIENT_ID}

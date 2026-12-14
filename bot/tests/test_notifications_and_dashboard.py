@@ -708,18 +708,19 @@ def test_explicit_tp_vs_dynamic_est_tp_and_concise_surfaces() -> None:
     assert "TP1" in s_quote and "STOP" in s_quote and "ENTRY" in s_quote
 
 
-def test_stoat_bundles_and_sanitizer() -> None:
+def test_gchat_bundles_cards_v2_and_sanitizer() -> None:
     now = datetime(2026, 1, 1, 13, 15, tzinfo=UTC)
     profile = SymbolProfile(
         symbol="R_100",
-        description="Volatility 100 Index",
-        slack_channel="C0CJWBD99QD",
-        stoat_channel="01M9TZ98SDBGMDTWPGQX6BQXJ8",
-        stoat_channel_key="volatility-indices",
+        description="Crash & Boom 100 Index",
+        gchat_space="spaces/AAAABBBB",
+        gchat_channel_key="volatility-indices",
     )
     ms = make_market_state(close=1653.50, val=7.1658, prev_val=3.8587, sqz_fired=True)
-    sig = TradeSignal(
-        signal_id="sig-stoat-1",
+
+    # 1. LONG dynamic targets + provisional M1 metadata
+    sig_long = TradeSignal(
+        signal_id="sig-gchat-1",
         symbol="R_100",
         direction=TradeDirection.BUY,
         signal_type=SignalType.NEW_OPPORTUNITY,
@@ -729,14 +730,15 @@ def test_stoat_bundles_and_sanitizer() -> None:
         confidence=0.78,
         regime=MarketRegime.EXPANSION_TREND,
         timestamp=now,
-        timeframe_sec=300,
+        timeframe_sec=60,
         entry_price=1653.50,
         suggested_stop=1622.00,
         initial_risk_distance=31.50,
+        metadata={"engine": "early_trend_v2", "signal_status": "PROVISIONAL", "bar_progress": 0.5, "entry_style": "BREAKOUT"},
     )
-    pos = Position(
-        trade_id="TRD-STOAT1",
-        idempotency_key="idem-stoat-1",
+    pos_long = Position(
+        trade_id="TRD-GCHAT1",
+        idempotency_key="idem-gchat-1",
         symbol="R_100",
         direction=TradeDirection.BUY,
         stage=TradeStage.ENTERED,
@@ -754,16 +756,69 @@ def test_stoat_bundles_and_sanitizer() -> None:
         last_updated_at=now,
         bars_held=4,
     )
-    opened = build_trade_opened_bundle(pos, sig, ms, profile, ManagementSettings(), risk_pct=0.01)
-    assert "LONG" in opened.stoat_content
-    assert len(opened.stoat_embeds) == 1
-    emb = opened.stoat_embeds[0]
-    assert emb["colour"] == "#00D68F"
-    assert "type" not in emb
-    assert "^(" not in emb["description"]
-    assert "|---" not in emb["description"]
-    assert "TRD-STOAT1" in emb["description"]
+    opened_long = build_trade_opened_bundle(pos_long, sig_long, ms, profile, ManagementSettings(), risk_pct=0.01)
+    assert "LONG" in opened_long.gchat_text
+    assert "BUY · LONG" not in opened_long.gchat_text
+    assert len(opened_long.gchat_cards) == 1
+    card_json = str(opened_long.gchat_cards[0])
+    assert "PROVISIONAL (50% FORMING M1)" in opened_long.gchat_cards[0]["card"]["header"]["subtitle"]
+    assert "ENTRY" in card_json and "STOP" in card_json and "TP1" in card_json
+    assert "columns" in card_json and "columnItems" in card_json and "materialIcon" in card_json
+    for forbidden in ("**", "`", "^(", "|---", "BUY · LONG", "SELL · SHORT"):
+        assert forbidden not in card_json
 
+    # Verify plain-text header keeps '&' unescaped while HTML textParagraph escapes '&' and '<'
+    from bot.notifications.gchat import GoogleChatNotifier
+
+    custom_prof = SymbolProfile(symbol="CUSTOM_AMP", description="Gold & Silver", submarket="Metals & <Gems>")
+    sig_amp = TradeSignal(
+        signal_id="sig-amp",
+        symbol="CUSTOM_AMP",
+        direction=TradeDirection.SELL,
+        signal_type=SignalType.NEW_OPPORTUNITY,
+        squeeze_state=SqueezeState.SQUEEZE_OFF,
+        momentum_state=MomentumState.STRONG_BEARISH,
+        momentum_strength=0.80,
+        confidence=0.84,
+        regime=MarketRegime.EXPANSION_TREND,
+        timestamp=now,
+        timeframe_sec=300,
+        entry_price=100.0,
+        suggested_stop=102.0,
+        initial_risk_distance=2.0,
+    )
+    pos_amp = Position(
+        trade_id="TRD-AMP",
+        idempotency_key="idem-amp",
+        symbol="CUSTOM_AMP",
+        direction=TradeDirection.SELL,
+        stage=TradeStage.ENTERED,
+        entry_price=100.0,
+        current_price=100.0,
+        initial_stop=102.0,
+        current_stop=102.0,
+        take_profit=96.0,
+        stake=100.0,
+        remaining_fraction=1.0,
+        multiplier=20.0,
+        initial_risk_amount=100.0,
+        initial_risk_distance=2.0,
+        opened_at=now,
+        last_updated_at=now,
+    )
+    opened_short = build_trade_opened_bundle(pos_amp, sig_amp, ms, custom_prof, ManagementSettings(), risk_pct=0.01)
+    assert "SHORT" in opened_short.gchat_text
+    assert "FIXED TARGET" in str(opened_short.gchat_cards[0])
+    assert "Gold & Silver (CUSTOM_AMP)" in opened_short.gchat_cards[0]["card"]["header"]["title"]
+    _, amp_pulse_cards = GoogleChatNotifier.format_market_pulse(
+        "PAPER_TRADING",
+        {"A&B<1>": make_market_state(symbol="A&B<1>")},
+        [],
+        RiskState(RiskLevel.NORMAL, 10000.0, 10000.0, 0.0, 0.0, 0, 0, 0.0, True),
+    )
+    assert "A&amp;B&lt;1&gt;" in str(amp_pulse_cards[0])
+
+    # 2. Management update card
     dec = ManagementDecision(
         action=ManagementAction.MOVE_TO_BREAKEVEN,
         reason="breakeven_protection",
@@ -774,8 +829,8 @@ def test_stoat_bundles_and_sanitizer() -> None:
         timestamp=now,
     )
     ev = ManagementEvent(
-        event_id="ev-stoat-1",
-        trade_id=pos.trade_id,
+        event_id="ev-gchat-1",
+        trade_id=pos_long.trade_id,
         timestamp=now,
         stage_before=TradeStage.ENTERED,
         stage_after=TradeStage.PROFITABLE,
@@ -786,24 +841,29 @@ def test_stoat_bundles_and_sanitizer() -> None:
         mfe_r=0.60,
         mae_r=-0.05,
     )
-    mgmt = build_management_comment_bundle(pos, ev, ms, profile, prev_stop=1622.00)
-    assert "BREAKEVEN SECURED" in mgmt.stoat_content
-    assert mgmt.stoat_embeds[0]["colour"] == mgmt.slack_color == "#10B981"
+    mgmt = build_management_comment_bundle(pos_long, ev, ms, profile, prev_stop=1622.00)
+    assert "BREAKEVEN SECURED" in mgmt.gchat_text
+    assert "<b>BE</b>" in str(mgmt.gchat_cards[0])
+    assert "columns" in str(mgmt.gchat_cards[0]) and "materialIcon" in str(mgmt.gchat_cards[0])
+    assert "**" not in str(mgmt.gchat_cards[0])
 
+    # 3. Warning card must never include exit keywords
     warn = build_position_warning_comment_bundle(
-        pos,
+        pos_long,
         ms,
         profile,
         warning_kind="DRAWDOWN_WARNING",
         headline="⚠️ RISK WARNING · DRAWDOWN",
         note="Drawdown check",
     )
-    warn_text = (warn.stoat_content + "\n" + str(warn.stoat_embeds)).lower()
+    warn_combined = (warn.gchat_text + "\n" + str(warn.gchat_cards)).lower()
+    assert "columns" in str(warn.gchat_cards[0]) and "materialicon" in warn_combined
     for forbidden in ("stop loss", "closed", "stop hit"):
-        assert forbidden not in warn_text
+        assert forbidden not in warn_combined
 
+    # 4. Closed trade card
     ct = ClosedTrade(
-        trade_id=pos.trade_id,
+        trade_id=pos_long.trade_id,
         timestamp=now,
         closed_at=now,
         symbol="R_100",
@@ -829,26 +889,64 @@ def test_stoat_bundles_and_sanitizer() -> None:
         policy=ManagementPolicy.DYNAMIC_MANAGEMENT,
     )
     closed_b = build_trade_closed_comment_bundle(ct, ms, profile)
-    assert "WIN · +1.48R" in closed_b.stoat_content
-    assert closed_b.stoat_embeds[0]["colour"] == "#F5B700"
+    assert "WIN · +1.48R" in closed_b.gchat_text
+    assert "<b>Exit</b>" in str(closed_b.gchat_cards[0])
+    assert "columns" in str(closed_b.gchat_cards[0]) and "materialIcon" in str(closed_b.gchat_cards[0])
 
-    cleaned = sanitize_public_text("Leaked webhook https://api.stoat.chat/webhooks/01ABC/secretTok123 here")
-    assert "secretTok123" not in cleaned
+    # 5. Sanitizer strips Google Chat webhook URLs and PEM private keys
+    leaked = (
+        "Webhook https://chat.googleapis.com/v1/spaces/AAAA/messages?key=AIzaSySecret&token=abc123 "
+        "and -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0\n-----END PRIVATE KEY-----"
+    )
+    cleaned = sanitize_public_text(leaked)
+    assert "AIzaSySecret" not in cleaned
+    assert "MIIEvQIBADANBgkqhkiG9w0" not in cleaned
     assert "[REDACTED]" in cleaned
 
 
 @pytest.mark.asyncio
-async def test_stoat_notifier_delivery_fallback_retry_and_router(monkeypatch, tmp_path) -> None:
+async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkeypatch, tmp_path) -> None:
+    import json
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
     from bot.config.settings import load_settings
-    from bot.notifications.stoat import StoatNotifier
+    from bot.notifications.gchat import GoogleChatNotifier
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("utf-8")
+    sa_info = {
+        "type": "service_account",
+        "project_id": "test-proj",
+        "private_key_id": "key-1",
+        "private_key": pem.replace("\n", "\\n"),
+        "client_email": "bot@test-proj.iam.gserviceaccount.com",
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    sa_json = json.dumps(sa_info)
 
     calls: list[dict] = []
     responses: list[tuple[int, dict, dict]] = [
-        (200, {"_id": "01MSG_WH_1"}, {}),
-        (500, {"type": "InternalError"}, {}),
-        (200, {"_id": "01MSG_BOT_FALLBACK"}, {}),
-        (429, {"retry_after": 1}, {"Retry-After": "0.01"}),
-        (200, {"_id": "01MSG_RETRY_OK"}, {}),
+        # 1. OAuth token exchange
+        (200, {"access_token": "tok_1", "expires_in": 3600}, {}),
+        # 2. API create parent message
+        (200, {"name": "spaces/AAAABBBB/messages/M1", "thread": {"name": "spaces/AAAABBBB/threads/T1"}}, {}),
+        # 3. API reply hits 401 -> refresh token -> retry succeeds
+        (401, {"error": {"code": 401, "status": "UNAUTHENTICATED", "message": "expired"}}, {}),
+        (200, {"access_token": "tok_2", "expires_in": 3600}, {}),
+        (200, {"name": "spaces/AAAABBBB/messages/M2", "thread": {"name": "spaces/AAAABBBB/threads/T1"}}, {}),
+        # 4. API 500 -> fallback to per-channel webhook (hits 429 then 200)
+        (500, {"error": {"code": 500, "status": "INTERNAL", "message": "boom"}}, {}),
+        (429, {"error": {"code": 429}}, {"Retry-After": "0.01"}),
+        (200, {"name": "spaces/AAAABBBB/messages/M3", "space": {"name": "spaces/AAAABBBB"}, "thread": {"name": "spaces/AAAABBBB/threads/T2"}}, {}),
+        # 5. Webhook_only hits 503 then 200
+        (503, {"error": {"code": 503}}, {}),
+        (200, {"name": "spaces/CCC/messages/M4"}, {}),
     ]
 
     class _FakeResp:
@@ -864,8 +962,6 @@ async def test_stoat_notifier_delivery_fallback_retry_and_router(monkeypatch, tm
             return False
 
         async def text(self) -> str:
-            import json
-
             return json.dumps(self._data)
 
     class _FakeSession:
@@ -878,111 +974,151 @@ async def test_stoat_notifier_delivery_fallback_retry_and_router(monkeypatch, tm
         async def __aexit__(self, *args):
             return False
 
-        def post(self, url, headers=None, json=None):
-            calls.append({"url": url, "headers": headers or {}, "json": json})
-            st, data, hdrs = responses.pop(0)
-            return _FakeResp(st, data, hdrs)
+        def post(self, url, headers=None, json=None, data=None):
+            calls.append({"url": url, "headers": headers or {}, "json": json, "data": data})
+            st, body, hdrs = responses.pop(0)
+            return _FakeResp(st, body, hdrs)
 
-    monkeypatch.setattr("bot.notifications.stoat.aiohttp.ClientSession", _FakeSession)
+    monkeypatch.setattr("bot.notifications.gchat.aiohttp.ClientSession", _FakeSession)
 
     cfg = NotificationSettings(
-        stoat_enabled=True,
-        stoat_bot_token="bot_secret_tok",
-        stoat_channel="01CH_DEFAULT",
-        stoat_channel_webhooks_json='{"volatility-indices": "https://api.stoat.chat/webhooks/wh1/tok1"}',
-        stoat_delivery_mode="webhook_first",
-        stoat_alert_mention="@everyone",
+        gchat_enabled=True,
+        gchat_service_account_json=sa_json,
+        gchat_space="spaces/DEFAULT",
+        gchat_spaces_json='{"volatility-indices": "spaces/AAAABBBB"}',
+        gchat_webhook_url="https://chat.googleapis.com/v1/spaces/DEFAULT/messages?key=k0&token=t0",
+        gchat_channel_webhooks_json='{"volatility-indices": "https://chat.googleapis.com/v1/spaces/AAAABBBB/messages?key=k1&token=t1"}',
+        gchat_delivery_mode="api_first",
+        gchat_alert_mention="<users/all>",
         reddit_outbox_dir=str(tmp_path / "reddit"),
     )
-    assert cfg.stoat_channel_webhooks["volatility-indices"] == "https://api.stoat.chat/webhooks/wh1/tok1"
+    assert cfg.gchat_spaces["volatility-indices"] == "spaces/AAAABBBB"
+    assert cfg.gchat_channel_webhooks["volatility-indices"].startswith("https://chat.googleapis.com/")
 
-    notifier = StoatNotifier(cfg)
+    notifier = GoogleChatNotifier(cfg)
     r1 = await notifier.send(
         "Opening signal",
-        channel="01CH_VOL",
         channel_key="volatility-indices",
-        embeds=[{"title": "LONG R_100", "description": "desc", "colour": "#00D68F"}],
+        thread_key="trade-TRD-1",
+        cards_v2=[{"cardId": "c1", "card": {"header": {"title": "LONG"}}}],
     )
     assert r1.ok is True
-    assert r1.via == "webhook"
-    assert r1.message_id == "01MSG_WH_1"
-    assert calls[-1]["url"] == "https://api.stoat.chat/webhooks/wh1/tok1"
+    assert r1.via == "api"
+    assert r1.space == "spaces/AAAABBBB"
+    assert r1.thread_name == "spaces/AAAABBBB/threads/T1"
+    # Call 0 = token, Call 1 = spaces.messages.create
+    assert calls[0]["url"] == "https://oauth2.googleapis.com/token"
+    assert "messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" in calls[1]["url"]
+    assert calls[1]["headers"]["Authorization"] == "Bearer tok_1"
+    assert calls[1]["json"]["thread"] == {"threadKey": "trade-TRD-1"}
+    assert "name" not in calls[1]["json"]["thread"]
 
-    # Webhook fails 500 -> automatically falls back to bot API with reply_to_id
+    # Reply uses thread.name (and never both thread.name and thread.threadKey), and handles 401 token refresh
     r2 = await notifier.send(
         "Update signal",
-        channel="01CH_VOL",
         channel_key="volatility-indices",
-        reply_to_id="01MSG_WH_1",
+        thread_name=r1.thread_name,
+        thread_key="trade-TRD-1",
     )
     assert r2.ok is True
-    assert r2.via == "bot"
-    assert r2.message_id == "01MSG_BOT_FALLBACK"
-    assert calls[-1]["url"] == "https://api.stoat.chat/channels/01CH_VOL/messages"
-    assert calls[-1]["headers"]["X-Bot-Token"] == "bot_secret_tok"
-    assert calls[-1]["json"]["replies"] == [{"id": "01MSG_WH_1", "mention": False}]
+    assert r2.via == "api"
+    assert calls[4]["headers"]["Authorization"] == "Bearer tok_2"
+    assert calls[4]["json"]["thread"] == {"name": "spaces/AAAABBBB/threads/T1"}
+    assert "threadKey" not in calls[4]["json"]["thread"]
 
-    # 429 retry via bot_only
-    cfg_bot = cfg.model_copy(update={"stoat_delivery_mode": "bot_only"})
-    r3 = await StoatNotifier(cfg_bot).send("Retry test", channel="01CH_VOL")
+    # API 500 falls back to per-channel webhook, preserves key/token query params, retries 429, uses threadKey
+    r3 = await notifier.send(
+        "Fallback signal",
+        channel_key="volatility-indices",
+        thread_key="trade-TRD-2",
+    )
     assert r3.ok is True
-    assert r3.message_id == "01MSG_RETRY_OK"
+    assert r3.via == "webhook"
+    assert "key=k1" in calls[-1]["url"] and "token=t1" in calls[-1]["url"]
+    assert "messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" in calls[-1]["url"]
+    assert calls[-1]["json"]["thread"] == {"threadKey": "trade-TRD-2"}
+
+    # Single-space fallback for unknown key via webhook_only + 503 retry
+    cfg_wh = cfg.model_copy(update={"gchat_delivery_mode": "webhook_only"})
+    r4 = await GoogleChatNotifier(cfg_wh).send("Default space msg", channel_key="unknown-key")
+    assert r4.ok is True
+    assert r4.via == "webhook"
+    assert "key=k0" in calls[-1]["url"]
 
     # Disabled notifier still records sent_messages cleanly
-    disabled_res = await StoatNotifier(NotificationSettings(stoat_enabled=False)).send("offline", channel="01CH")
+    disabled_res = await GoogleChatNotifier(NotificationSettings(gchat_enabled=False)).send(
+        "offline", channel_key="trading"
+    )
     assert disabled_res.ok is False
-    assert disabled_res.error == "stoat_disabled"
+    assert disabled_res.error == "gchat_disabled"
 
-    # Router dual delivery + WARNING mention
+    # Router WARNING mention (<users/all>) vs NOTICE no mention + cooldown
     router = NotificationRouter(
         NotificationSettings(
             slack_enabled=False,
-            stoat_enabled=False,
+            gchat_enabled=False,
             reddit_enabled=False,
             reddit_outbox_dir=str(tmp_path / "reddit"),
-            stoat_alert_mention="@here",
+            gchat_alert_mention="<users/all>",
         )
     )
     await router.notify_trade_comment(
-        dedupe_key="stoat-warn-1",
+        dedupe_key="gc-warn-1",
         trade_id="TRD-1",
         priority=AlertPriority.WARNING,
         channel="C1",
         thread_ts="1.1",
         slack_text="warn",
-        stoat_channel="01CH_VOL",
-        stoat_channel_key="volatility-indices",
-        stoat_reply_to_id="01MSG_WH_1",
-        stoat_content="⚠️ RISK WARNING",
+        gchat_space="spaces/AAAABBBB",
+        gchat_channel_key="volatility-indices",
+        gchat_thread_name="spaces/AAAABBBB/threads/T1",
+        gchat_thread_key="trade-TRD-1",
+        gchat_text="⚠️ RISK WARNING",
         reddit_post_id=None,
         reddit_comment_body="warn",
     )
-    assert router.stoat.sent_messages[-1]["content"].startswith("@here ")
-    assert router.stoat.sent_messages[-1]["reply_to_id"] == "01MSG_WH_1"
+    assert router.gchat.sent_messages[-1]["text"].startswith("<users/all> ")
+    assert router.gchat.sent_messages[-1]["thread_name"] == "spaces/AAAABBBB/threads/T1"
 
     await router.notify_trade_comment(
-        dedupe_key="stoat-notice-1",
+        dedupe_key="gc-notice-1",
         trade_id="TRD-1",
         priority=AlertPriority.NOTICE,
         channel="C1",
         thread_ts="1.1",
         slack_text="notice",
-        stoat_channel="01CH_VOL",
-        stoat_content="🛡️ BREAKEVEN",
+        gchat_channel_key="volatility-indices",
+        gchat_text="🛡️ BREAKEVEN",
         reddit_post_id=None,
         reddit_comment_body="notice",
     )
-    assert not router.stoat.sent_messages[-1]["content"].startswith("@here ")
+    assert not router.gchat.sent_messages[-1]["text"].startswith("<users/all> ")
 
-    # Malformed stoat_channel_webhooks_json raises ValueError
+    # Risk alert and market pulse formatters (small & grouped catalogs)
+    rs = RiskState(RiskLevel.HALTED, 9500.0, 10000.0, -500.0, 0.05, 5, 0, 0.0, False, ("max_daily_loss",))
+    risk_txt, risk_cards = GoogleChatNotifier.format_risk_alert(rs, 0.05)
+    assert "RISK GUARD" in risk_txt and "Entries Restricted" in str(risk_cards)
+
+    small_states = {"R_100": make_market_state(symbol="R_100")}
+    p_txt1, p_cards1 = GoogleChatNotifier.format_market_pulse("PAPER_TRADING", small_states, [], rs)
+    assert "Analyzed `1`" in p_txt1 and "R_100" in str(p_cards1)
+
+    many_states = {f"SYM_{i:02d}": make_market_state(symbol=f"SYM_{i:02d}") for i in range(15)}
+    many_cfgs = {f"SYM_{i:02d}": SymbolProfile(symbol=f"SYM_{i:02d}", submarket="random_index") for i in range(15)}
+    p_txt2, p_cards2 = GoogleChatNotifier.format_market_pulse("PAPER_TRADING", many_states, [], rs, symbols_cfg=many_cfgs)
+    assert "Analyzed `15`" in p_txt2 and "random_index" in str(p_cards2)
+
+    # Malformed gchat JSON maps raise ValueError
     with pytest.raises(ValueError):
-        NotificationSettings(stoat_channel_webhooks_json="{bad json")
+        NotificationSettings(gchat_spaces_json="{bad json")
+    with pytest.raises(ValueError):
+        NotificationSettings(gchat_channel_webhooks_json='["not-a-dict"]')
 
-    # Config version hashing redacts Stoat secrets
-    monkeypatch.setenv("STOAT_BOT_TOKEN", "secret_a")
-    monkeypatch.setenv("STOAT_CHANNEL_WEBHOOKS_JSON", '{"trading":"https://api.stoat.chat/webhooks/a/b"}')
+    # Config version hashing redacts Google Chat secrets
+    monkeypatch.setenv("GOOGLE_CHAT_SERVICE_ACCOUNT_JSON", '{"client_email":"a@b.iam.gserviceaccount.com","private_key":"k1"}')
+    monkeypatch.setenv("GOOGLE_CHAT_WEBHOOKS_JSON", '{"trading":"https://chat.googleapis.com/v1/spaces/A/messages?key=1&token=a"}')
     s1 = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
-    monkeypatch.setenv("STOAT_BOT_TOKEN", "secret_b")
-    monkeypatch.setenv("STOAT_CHANNEL_WEBHOOKS_JSON", '{"trading":"https://api.stoat.chat/webhooks/c/d"}')
+    monkeypatch.setenv("GOOGLE_CHAT_SERVICE_ACCOUNT_JSON", '{"client_email":"b@b.iam.gserviceaccount.com","private_key":"k2"}')
+    monkeypatch.setenv("GOOGLE_CHAT_WEBHOOKS_JSON", '{"trading":"https://chat.googleapis.com/v1/spaces/A/messages?key=2&token=b"}')
     s2 = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
     assert s1.config_version == s2.config_version

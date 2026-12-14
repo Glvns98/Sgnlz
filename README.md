@@ -274,6 +274,37 @@ npx devvit upload --bump patch
 npx devvit install GlvnsOrg
 ```
 
+### Google Chat Bot Integration (Google Chat API + Webhooks)
+[`bot/notifications/gchat.py`](bot/notifications/gchat.py) delivers mobile-first **Cards v2 (`cardsV2`)** parent signal cards and native threaded trade-lifecycle updates (`thread.name` / `thread.threadKey` with `REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD`) to Google Chat Spaces via Service Account OAuth2 (`https://www.googleapis.com/auth/chat.bot`) and/or Incoming Webhooks:
+
+```env
+# Option A: Google Chat REST API v1 via Service Account (12 market Spaces + default fallback)
+GOOGLE_CHAT_SERVICE_ACCOUNT_FILE=secrets/gchat-sa.json
+# Or inline JSON / base64 JSON for Railway/container environments:
+# GOOGLE_CHAT_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
+GOOGLE_CHAT_SPACE=spaces/AAAA...
+GOOGLE_CHAT_SPACES_JSON={"volatility-indices":"spaces/AAAA...","crash-boom":"spaces/BBBB..."}
+
+# Option B: Incoming Webhooks (single Space or per-group JSON map)
+GOOGLE_CHAT_WEBHOOK_URL=https://chat.googleapis.com/v1/spaces/AAAA.../messages?key=...&token=...
+GOOGLE_CHAT_WEBHOOKS_JSON={"volatility-indices":"https://chat.googleapis.com/v1/spaces/..."}
+
+# Optional WARNING/CRITICAL alert mention (e.g. <users/all>)
+GOOGLE_CHAT_ALERT_MENTION=<users/all>
+```
+
+Supported 12 market-group keys (plus `trading` master hub): `volatility-indices`, `crash-boom`, `step-indices`, `jump-indices`, `range-break`, `daily-reset`, `forex-majors`, `forex-minors`, `fx-baskets`, `metals`, `crypto-signals`, `stock-indices`.
+
+Verify payloads locally or send a live parent + threaded reply smoke test:
+
+```powershell
+# Preview rendered Cards v2 JSON without sending
+.\.venv\Scripts\python.exe -m bot.app.main gchat-test --dry-run
+
+# Send live test card + threaded reply to your configured Google Chat Space
+.\.venv\Scripts\python.exe -m bot.app.main gchat-test --channel-key trading
+```
+
 ---
 
 ## ⚠️ Disclaimer

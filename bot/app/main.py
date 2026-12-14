@@ -15,8 +15,29 @@ from bot.app.lifecycle import EngineOrchestrator
 from bot.app.logging_setup import configure_logging
 from bot.backtest.engine import BacktestRunner, WalkForwardValidator
 from bot.backtest.replay import generate_synthetic_deriv_candles, load_candles_from_csv
-from bot.config.settings import load_settings
-from bot.core.enums import OperatingMode
+from bot.config.settings import SymbolProfile, load_settings
+from bot.core.enums import (
+    ManagementAction,
+    MarketRegime,
+    MomentumState,
+    MomentumTransition,
+    OperatingMode,
+    SignalType,
+    SqueezeState,
+    TradeDirection,
+    TradeStage,
+)
+from bot.core.models import (
+    ManagementDecision,
+    ManagementEvent,
+    MarketStateSnapshot,
+    Position,
+    SqueezeSnapshot,
+    TradeSignal,
+    utc_now,
+)
+from bot.notifications.formatter import build_management_comment_bundle, build_trade_opened_bundle
+from bot.notifications.gchat import GoogleChatNotifier
 from bot.storage.database import SQLiteStorageEngine
 
 
@@ -65,6 +86,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     rep_p = sub.add_parser("report", help="Print performance & management-quality report from SQLite")
     rep_p.add_argument("--db", default=None, help="SQLite DB path override")
+
+    gc_p = sub.add_parser("gchat-test", help="Send or preview a Google Chat Cards v2 parent + threaded reply smoke test")
+    gc_p.add_argument("--channel-key", default="trading", help="Market-group channel key (default: trading)")
+    gc_p.add_argument("--space", default=None, help="Explicit Google Chat space (e.g. spaces/AAAA...)")
+    gc_p.add_argument("--dry-run", action="store_true", help="Print rendered Cards v2 JSON payloads without sending")
 
     return parser
 
@@ -166,6 +192,169 @@ def _run_report_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_gchat_test_cmd(args: argparse.Namespace) -> int:
+    settings = load_settings(args.settings, args.symbols_cfg)
+    configure_logging(settings.logging)
+    now = utc_now()
+    profile = SymbolProfile(
+        symbol="R_100",
+        description="Volatility 100 Index",
+        gchat_space=args.space,
+        gchat_channel_key=args.channel_key,
+    )
+    snap = SqueezeSnapshot(
+        val=6.5,
+        prev_val=3.8,
+        delta_val=2.7,
+        accel_val=0.4,
+        sqz_on=False,
+        sqz_off=True,
+        no_sqz=False,
+        sqz_fired=True,
+        squeeze_bars=4,
+        bcolor="lime",
+        scolor="gray",
+        basis=1650.0,
+        upper_bb=1665.0,
+        lower_bb=1635.0,
+        ma=1650.0,
+        range_ma=12.0,
+        upper_kc=1662.0,
+        lower_kc=1638.0,
+        bb_kc_ratio=1.25,
+        normalized_momentum=0.54,
+        momentum_strength=0.78,
+        is_ready=True,
+    )
+    ms = MarketStateSnapshot(
+        symbol="R_100",
+        timeframe_sec=300,
+        timestamp=now,
+        close=1653.50,
+        high=1656.00,
+        low=1649.00,
+        squeeze=snap,
+        squeeze_state=SqueezeState.SQUEEZE_OFF,
+        momentum_state=MomentumState.STRONG_BULLISH,
+        transitions=(MomentumTransition.BULLISH_ACCELERATION,),
+        regime=MarketRegime.EXPANSION_TREND,
+        volatility_ratio=1.0,
+    )
+    sig = TradeSignal(
+        signal_id="gchat-smoke-1",
+        symbol="R_100",
+        direction=TradeDirection.BUY,
+        signal_type=SignalType.NEW_OPPORTUNITY,
+        squeeze_state=SqueezeState.SQUEEZE_OFF,
+        momentum_state=MomentumState.STRONG_BULLISH,
+        momentum_strength=0.78,
+        confidence=0.82,
+        regime=MarketRegime.EXPANSION_TREND,
+        timestamp=now,
+        timeframe_sec=300,
+        entry_price=1653.50,
+        suggested_stop=1622.00,
+        initial_risk_distance=31.50,
+    )
+    pos = Position(
+        trade_id="TRD-GCHATTEST",
+        idempotency_key="idem-gchat-smoke",
+        symbol="R_100",
+        direction=TradeDirection.BUY,
+        stage=TradeStage.ENTERED,
+        entry_price=1653.50,
+        current_price=1653.50,
+        initial_stop=1622.00,
+        current_stop=1622.00,
+        take_profit=None,
+        stake=100.0,
+        remaining_fraction=1.0,
+        multiplier=20.0,
+        initial_risk_amount=100.0,
+        initial_risk_distance=31.50,
+        opened_at=now,
+        last_updated_at=now,
+        bars_held=4,
+    )
+    open_bundle = build_trade_opened_bundle(pos, sig, ms, profile, settings.management, risk_pct=0.01)
+
+    dec = ManagementDecision(
+        action=ManagementAction.MOVE_TO_BREAKEVEN,
+        reason="gchat_smoke_test_breakeven",
+        confidence=0.85,
+        risk_state="NORMAL",
+        target_stage=TradeStage.PROFITABLE,
+        new_stop_price=1657.28,
+        timestamp=now,
+    )
+    pos.current_price = 1670.00
+    pos.current_stop = 1657.28
+    pos.stage = TradeStage.PROFITABLE
+    ev = ManagementEvent(
+        event_id="ev-gchat-smoke-1",
+        trade_id=pos.trade_id,
+        timestamp=now,
+        stage_before=TradeStage.ENTERED,
+        stage_after=TradeStage.PROFITABLE,
+        decision=dec,
+        current_price=1670.00,
+        unrealized_pnl=52.0,
+        unrealized_r=0.52,
+        mfe_r=0.60,
+        mae_r=-0.05,
+    )
+    reply_bundle = build_management_comment_bundle(
+        pos, ev, ms, profile, prev_stop=1622.00, management_cfg=settings.management
+    )
+    thread_key = f"trade-{pos.trade_id}"
+
+    if args.dry_run:
+        preview = {
+            "channel_key": args.channel_key,
+            "space": args.space or settings.notifications.gchat_space,
+            "parent": GoogleChatNotifier._build_payload(
+                open_bundle.gchat_text,
+                cards_v2=open_bundle.gchat_cards,
+                thread_key=thread_key,
+                use_thread_name=False,
+            ),
+            "reply": GoogleChatNotifier._build_payload(
+                reply_bundle.gchat_text,
+                cards_v2=reply_bundle.gchat_cards,
+                thread_key=thread_key,
+                use_thread_name=False,
+            ),
+        }
+        _safe_print(json.dumps(preview, indent=2, ensure_ascii=False))
+        return 0
+
+    notifier = GoogleChatNotifier(settings.notifications)
+
+    async def _send_both():
+        parent_res = await notifier.send(
+            open_bundle.gchat_text,
+            space=args.space,
+            channel_key=args.channel_key,
+            thread_key=thread_key,
+            cards_v2=open_bundle.gchat_cards,
+            meta={"event": "gchat_test_open"},
+        )
+        reply_res = await notifier.send(
+            reply_bundle.gchat_text,
+            space=parent_res.space or args.space,
+            channel_key=args.channel_key,
+            thread_name=parent_res.thread_name,
+            thread_key=thread_key,
+            cards_v2=reply_bundle.gchat_cards,
+            meta={"event": "gchat_test_reply"},
+        )
+        return parent_res, reply_res
+
+    parent_res, reply_res = asyncio.run(_send_both())
+    _safe_print(json.dumps({"parent": parent_res.__dict__, "reply": reply_res.__dict__}, indent=2))
+    return 0 if (parent_res.ok and reply_res.ok) else 1
+
+
 def cli_main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -176,6 +365,8 @@ def cli_main(argv: list[str] | None = None) -> int:
         return _run_walkforward_cmd(args)
     if args.command == "report":
         return _run_report_cmd(args)
+    if args.command == "gchat-test":
+        return _run_gchat_test_cmd(args)
 
     mode_map = {
         "analysis": OperatingMode.ANALYSIS_ONLY,

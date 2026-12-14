@@ -44,10 +44,10 @@ from bot.notifications.formatter import (
     build_trade_closed_comment_bundle,
     build_trade_opened_bundle,
 )
+from bot.notifications.gchat import GoogleChatNotifier
 from bot.notifications.reddit import RedditPublisher
 from bot.notifications.router import NotificationRouter
 from bot.notifications.slack import SlackNotifier
-from bot.notifications.stoat import StoatNotifier
 from bot.risk.risk_manager import RiskManager
 from bot.storage.database import SQLiteStorageEngine
 from bot.strategy.early_trend_signals import EarlyTrendSignalEngine
@@ -73,10 +73,11 @@ class EngineOrchestrator:
                     "notifications": {
                         "slack_bot_token",
                         "slack_webhook_url",
-                        "stoat_bot_token",
-                        "stoat_webhook_url",
-                        "stoat_channel_webhooks",
-                        "stoat_channel_webhooks_json",
+                        "gchat_service_account_file",
+                        "gchat_service_account_json",
+                        "gchat_webhook_url",
+                        "gchat_channel_webhooks",
+                        "gchat_channel_webhooks_json",
                         "reddit_client_secret",
                         "reddit_password",
                     },
@@ -308,7 +309,7 @@ class EngineOrchestrator:
             pulse_reddit = RedditPublisher.build_market_pulse_post(
                 self.market_states, symbols_cfg=self.settings.symbols
             )
-            stoat_pulse_text, stoat_pulse_embeds = StoatNotifier.format_market_pulse(
+            gchat_pulse_text, gchat_pulse_cards = GoogleChatNotifier.format_market_pulse(
                 self.settings.mode.value,
                 self.market_states,
                 self.open_positions,
@@ -319,10 +320,10 @@ class EngineOrchestrator:
                 dedupe_key="startup:market_pulse",
                 priority=AlertPriority.NOTICE,
                 slack_text=pulse_text,
-                stoat_text=stoat_pulse_text,
-                stoat_embeds=stoat_pulse_embeds,
-                stoat_channel=self.settings.notifications.stoat_channel,
-                stoat_channel_key="trading",
+                gchat_text=gchat_pulse_text,
+                gchat_cards=gchat_pulse_cards,
+                gchat_space=self.settings.notifications.gchat_space,
+                gchat_channel_key="trading",
                 reddit_post=pulse_reddit,
             )
 
@@ -503,17 +504,19 @@ class EngineOrchestrator:
             symbol_history_trades=history,
         )
         target_channel = profile.slack_channel or self.settings.notifications.slack_channel
-        stoat_target_channel = profile.stoat_channel or self.settings.notifications.stoat_channel
-        slack_res, reddit_res, stoat_res = await self.notifier.notify_trade_opened(
+        gchat_key = profile.gchat_channel_key
+        gchat_thread_key = f"trade-{pos.trade_id}"
+        slack_res, reddit_res, gchat_res = await self.notifier.notify_trade_opened(
             trade_id=pos.trade_id,
             channel=target_channel,
             slack_text=bundle.slack_text,
             slack_blocks=bundle.slack_blocks,
             slack_color=bundle.slack_color,
-            stoat_channel=stoat_target_channel,
-            stoat_channel_key=profile.stoat_channel_key,
-            stoat_content=bundle.stoat_content,
-            stoat_embeds=bundle.stoat_embeds,
+            gchat_space=profile.gchat_space,
+            gchat_channel_key=gchat_key,
+            gchat_text=bundle.gchat_text,
+            gchat_cards=bundle.gchat_cards,
+            gchat_thread_key=gchat_thread_key,
             reddit_title=bundle.title,
             reddit_body=bundle.reddit_markdown,
             reddit_flair=profile.reddit_flair,
@@ -522,12 +525,17 @@ class EngineOrchestrator:
             pos.metadata["slack_channel"] = slack_res.channel
         if slack_res.ts:
             pos.metadata["slack_thread_ts"] = slack_res.ts
-        if stoat_res.channel:
-            pos.metadata["stoat_channel"] = stoat_res.channel
-        if profile.stoat_channel_key:
-            pos.metadata["stoat_channel_key"] = profile.stoat_channel_key
-        if stoat_res.message_id:
-            pos.metadata["stoat_message_id"] = stoat_res.message_id
+        if gchat_res.space:
+            pos.metadata["gchat_space"] = gchat_res.space
+        elif profile.gchat_space:
+            pos.metadata["gchat_space"] = profile.gchat_space
+        if gchat_key:
+            pos.metadata["gchat_channel_key"] = gchat_key
+        if gchat_res.thread_name:
+            pos.metadata["gchat_thread_name"] = gchat_res.thread_name
+        pos.metadata["gchat_thread_key"] = gchat_res.thread_key or gchat_thread_key
+        if gchat_res.message_name:
+            pos.metadata["gchat_message_name"] = gchat_res.message_name
         if reddit_res.post_id:
             pos.metadata["reddit_post_id"] = reddit_res.post_id
         self.storage.upsert_position(pos)
@@ -597,11 +605,12 @@ class EngineOrchestrator:
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
             slack_color=comment_bundle.slack_color,
-            stoat_channel=pos.metadata.get("stoat_channel") or profile.stoat_channel,
-            stoat_channel_key=pos.metadata.get("stoat_channel_key") or profile.stoat_channel_key,
-            stoat_reply_to_id=pos.metadata.get("stoat_message_id"),
-            stoat_content=comment_bundle.stoat_content,
-            stoat_embeds=comment_bundle.stoat_embeds,
+            gchat_space=pos.metadata.get("gchat_space") or profile.gchat_space,
+            gchat_channel_key=pos.metadata.get("gchat_channel_key") or profile.gchat_channel_key,
+            gchat_thread_name=pos.metadata.get("gchat_thread_name"),
+            gchat_thread_key=pos.metadata.get("gchat_thread_key") or f"trade-{pos.trade_id}",
+            gchat_text=comment_bundle.gchat_text,
+            gchat_cards=comment_bundle.gchat_cards,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=decision.action.value.lower(),
@@ -664,11 +673,12 @@ class EngineOrchestrator:
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
             slack_color=comment_bundle.slack_color,
-            stoat_channel=pos.metadata.get("stoat_channel") or profile.stoat_channel,
-            stoat_channel_key=pos.metadata.get("stoat_channel_key") or profile.stoat_channel_key,
-            stoat_reply_to_id=pos.metadata.get("stoat_message_id"),
-            stoat_content=comment_bundle.stoat_content,
-            stoat_embeds=comment_bundle.stoat_embeds,
+            gchat_space=pos.metadata.get("gchat_space") or profile.gchat_space,
+            gchat_channel_key=pos.metadata.get("gchat_channel_key") or profile.gchat_channel_key,
+            gchat_thread_name=pos.metadata.get("gchat_thread_name"),
+            gchat_thread_key=pos.metadata.get("gchat_thread_key") or f"trade-{pos.trade_id}",
+            gchat_text=comment_bundle.gchat_text,
+            gchat_cards=comment_bundle.gchat_cards,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=label,
@@ -755,11 +765,12 @@ class EngineOrchestrator:
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
             slack_color=comment_bundle.slack_color,
-            stoat_channel=pos.metadata.get("stoat_channel") or profile.stoat_channel,
-            stoat_channel_key=pos.metadata.get("stoat_channel_key") or profile.stoat_channel_key,
-            stoat_reply_to_id=pos.metadata.get("stoat_message_id"),
-            stoat_content=comment_bundle.stoat_content,
-            stoat_embeds=comment_bundle.stoat_embeds,
+            gchat_space=pos.metadata.get("gchat_space") or profile.gchat_space,
+            gchat_channel_key=pos.metadata.get("gchat_channel_key") or profile.gchat_channel_key,
+            gchat_thread_name=pos.metadata.get("gchat_thread_name"),
+            gchat_thread_key=pos.metadata.get("gchat_thread_key") or f"trade-{pos.trade_id}",
+            gchat_text=comment_bundle.gchat_text,
+            gchat_cards=comment_bundle.gchat_cards,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=label,
@@ -874,11 +885,12 @@ class EngineOrchestrator:
             slack_text=close_bundle.slack_text,
             slack_blocks=close_bundle.slack_blocks,
             slack_color=close_bundle.slack_color,
-            stoat_channel=pos.metadata.get("stoat_channel") or profile.stoat_channel,
-            stoat_channel_key=pos.metadata.get("stoat_channel_key") or profile.stoat_channel_key,
-            stoat_reply_to_id=pos.metadata.get("stoat_message_id"),
-            stoat_content=close_bundle.stoat_content,
-            stoat_embeds=close_bundle.stoat_embeds,
+            gchat_space=pos.metadata.get("gchat_space") or profile.gchat_space,
+            gchat_channel_key=pos.metadata.get("gchat_channel_key") or profile.gchat_channel_key,
+            gchat_thread_name=pos.metadata.get("gchat_thread_name"),
+            gchat_thread_key=pos.metadata.get("gchat_thread_key") or f"trade-{closed.trade_id}",
+            gchat_text=close_bundle.gchat_text,
+            gchat_cards=close_bundle.gchat_cards,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=close_bundle.reddit_markdown,
             label="closed",
@@ -889,17 +901,17 @@ class EngineOrchestrator:
             risk_state = self._current_risk_state()
             if not risk_state.entries_allowed:
                 self.storage.record_risk_event(risk_state, "circuit_breaker", ",".join(risk_state.reasons))
-                stoat_risk_text, stoat_risk_embeds = StoatNotifier.format_risk_alert(
+                gchat_risk_text, gchat_risk_cards = GoogleChatNotifier.format_risk_alert(
                     risk_state, self.settings.risk.max_daily_loss
                 )
                 await self.notifier.notify(
                     dedupe_key=f"risk:{risk_state.level.value}",
                     priority=AlertPriority.CRITICAL,
                     slack_text=SlackNotifier.format_risk_alert(risk_state, self.settings.risk.max_daily_loss),
-                    stoat_text=stoat_risk_text,
-                    stoat_embeds=stoat_risk_embeds,
-                    stoat_channel=self.settings.notifications.stoat_channel,
-                    stoat_channel_key="trading",
+                    gchat_text=gchat_risk_text,
+                    gchat_cards=gchat_risk_cards,
+                    gchat_space=self.settings.notifications.gchat_space,
+                    gchat_channel_key="trading",
                 )
 
     def _current_risk_state(self) -> RiskState:
@@ -988,7 +1000,6 @@ class EngineOrchestrator:
             symbol_history_trades=history,
         )
         target_channel = profile.slack_channel or self.settings.notifications.slack_channel
-        stoat_target_channel = profile.stoat_channel or self.settings.notifications.stoat_channel
         slack_text = f"⚡ *SIGNAL WATCH* · {bundle.slack_text}"
         await self.notifier.notify_trade_opened(
             trade_id=preview_pos.trade_id,
@@ -996,10 +1007,11 @@ class EngineOrchestrator:
             slack_text=slack_text,
             slack_blocks=bundle.slack_blocks,
             slack_color=bundle.slack_color,
-            stoat_channel=stoat_target_channel,
-            stoat_channel_key=profile.stoat_channel_key,
-            stoat_content=f"⚡ **SIGNAL WATCH** · {bundle.stoat_content}",
-            stoat_embeds=bundle.stoat_embeds,
+            gchat_space=profile.gchat_space,
+            gchat_channel_key=profile.gchat_channel_key,
+            gchat_text=f"⚡ *SIGNAL WATCH* · {bundle.gchat_text}",
+            gchat_cards=bundle.gchat_cards,
+            gchat_thread_key=f"sig-{preview_pos.trade_id}",
             reddit_title=f"[SIGNAL WATCH] {bundle.title}",
             reddit_body=f"⚡ *Signal Watch · Exposure cap active*\n\n{bundle.reddit_markdown}",
             reddit_flair=profile.reddit_flair,

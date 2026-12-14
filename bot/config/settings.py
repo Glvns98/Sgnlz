@@ -140,14 +140,17 @@ class NotificationSettings(BaseModel):
     slack_bot_token: str | None = None
     slack_channel: str | None = None
     slack_webhook_url: str | None = None
-    stoat_enabled: bool = False
-    stoat_api_base_url: str = "https://api.stoat.chat"
-    stoat_bot_token: str | None = None
-    stoat_channel: str | None = None
-    stoat_webhook_url: str | None = None
-    stoat_channel_webhooks: dict[str, str] = Field(default_factory=dict)
-    stoat_channel_webhooks_json: str | None = None
-    stoat_delivery_mode: Literal["webhook_first", "bot_first", "webhook_only", "bot_only"] = "webhook_first"
+    gchat_enabled: bool = False
+    gchat_api_base_url: str = "https://chat.googleapis.com/v1"
+    gchat_service_account_file: str | None = None
+    gchat_service_account_json: str | None = None
+    gchat_space: str | None = None
+    gchat_spaces: dict[str, str] = Field(default_factory=dict)
+    gchat_spaces_json: str | None = None
+    gchat_webhook_url: str | None = None
+    gchat_channel_webhooks: dict[str, str] = Field(default_factory=dict)
+    gchat_channel_webhooks_json: str | None = None
+    gchat_delivery_mode: Literal["api_first", "webhook_first", "api_only", "webhook_only"] = "api_first"
     reddit_enabled: bool = False
     reddit_subreddit: str | None = None
     reddit_client_id: str | None = None
@@ -161,7 +164,7 @@ class NotificationSettings(BaseModel):
     min_stop_change_r_for_alert: float = Field(default=0.25, ge=0.0)
     min_tighten_change_r_for_alert: float = Field(default=0.10, ge=0.0)
     min_slack_priority: AlertPriority = AlertPriority.NOTICE
-    min_stoat_priority: AlertPriority = AlertPriority.NOTICE
+    min_gchat_priority: AlertPriority = AlertPriority.NOTICE
     min_reddit_priority: AlertPriority = AlertPriority.NOTICE
     broadcast_management_updates: bool = True
     notify_thesis_warnings: bool = True
@@ -169,24 +172,29 @@ class NotificationSettings(BaseModel):
     drawdown_warning_levels_r: list[float] = Field(default_factory=lambda: [-0.50, -0.75])
     thesis_warning_cooldown_bars: int = Field(default=2, ge=1)
     slack_alert_mention: str | None = None
-    stoat_alert_mention: str | None = None
+    gchat_alert_mention: str | None = None
     reddit_alert_mention: str | None = None
 
     @model_validator(mode="after")
-    def _parse_stoat_channel_webhooks(self) -> NotificationSettings:
-        raw = (self.stoat_channel_webhooks_json or "").strip()
-        if raw:
+    def _parse_gchat_json_maps(self) -> NotificationSettings:
+        for json_field, target_field, label in (
+            ("gchat_spaces_json", "gchat_spaces", "space"),
+            ("gchat_channel_webhooks_json", "gchat_channel_webhooks", "webhook URL"),
+        ):
+            raw = (getattr(self, json_field) or "").strip()
+            if not raw:
+                continue
             try:
                 parsed = json.loads(raw)
             except json.JSONDecodeError as exc:
-                raise ValueError(f"Invalid stoat_channel_webhooks_json: {exc}") from exc
+                raise ValueError(f"Invalid {json_field}: {exc}") from exc
             if not isinstance(parsed, dict):
-                raise ValueError("stoat_channel_webhooks_json must be a JSON object mapping channel -> webhook URL")
-            merged = dict(self.stoat_channel_webhooks)
+                raise ValueError(f"{json_field} must be a JSON object mapping channel -> {label}")
+            merged = dict(getattr(self, target_field))
             for k, v in parsed.items():
                 if v is not None and str(v).strip():
                     merged[str(k)] = str(v).strip()
-            self.stoat_channel_webhooks = merged
+            setattr(self, target_field, merged)
         return self
 
 
@@ -221,8 +229,8 @@ class SymbolProfile(BaseModel):
     spread_bps: float = Field(default=3.0, ge=0.0)
     slippage_bps: float = Field(default=1.5, ge=0.0)
     slack_channel: str | None = None
-    stoat_channel: str | None = None
-    stoat_channel_key: str | None = None
+    gchat_space: str | None = None
+    gchat_channel_key: str | None = None
     reddit_flair: str = "📈 #volatility-indices"
     squeeze: SqueezeSettings | None = None
 
@@ -275,19 +283,16 @@ def load_settings(
     if sym_path.exists():
         raw_syms = yaml.safe_load(sym_path.read_text(encoding="utf-8")) or {}
         raw_syms = _interpolate_env(raw_syms).get("symbols", {})
-        from bot.deriv.discovery import stoat_routing_for_profile
+        from bot.deriv.discovery import gchat_channel_key_for_profile
 
         for sym_name, sym_cfg in raw_syms.items():
             cfg = dict(sym_cfg or {})
             cfg["symbol"] = sym_name
             profile = SymbolProfile(**cfg)
-            if not profile.stoat_channel or not profile.stoat_channel_key:
-                stoat_ch, stoat_key = stoat_routing_for_profile(profile)
+            if not profile.gchat_channel_key:
+                gchat_key = gchat_channel_key_for_profile(profile)
                 profile = profile.model_copy(
-                    update={
-                        "stoat_channel": profile.stoat_channel or stoat_ch,
-                        "stoat_channel_key": profile.stoat_channel_key or stoat_key,
-                    }
+                    update={"gchat_channel_key": gchat_key}
                 )
             symbols_data[sym_name] = profile
 
@@ -305,10 +310,11 @@ def load_settings(
             "notifications": {
                 "slack_bot_token",
                 "slack_webhook_url",
-                "stoat_bot_token",
-                "stoat_webhook_url",
-                "stoat_channel_webhooks",
-                "stoat_channel_webhooks_json",
+                "gchat_service_account_file",
+                "gchat_service_account_json",
+                "gchat_webhook_url",
+                "gchat_channel_webhooks",
+                "gchat_channel_webhooks_json",
                 "reddit_client_secret",
                 "reddit_password",
             },

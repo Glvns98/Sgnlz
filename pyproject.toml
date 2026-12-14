@@ -17,6 +17,7 @@ dependencies = [
     "websockets>=12.0",
     "aiohttp>=3.9",
     "rich>=13.0",
+    "google-auth>=2.29",
 ]
 
 [project.optional-dependencies]

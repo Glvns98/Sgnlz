@@ -94,25 +94,24 @@ def test_parse_active_symbols_routes_all_groups_and_skips_suspended() -> None:
     assert "SUSPENDED_SYM" not in parsed
     assert parsed["R_100"].description == "Volatility 100 Index"
     assert parsed["R_100"].slack_channel == "C0CJWBD99QD"
-    assert parsed["R_100"].stoat_channel == "01M9TZ98SDBGMDTWPGQX6BQXJ8"
-    assert parsed["R_100"].stoat_channel_key == "volatility-indices"
+    assert parsed["R_100"].gchat_channel_key == "volatility-indices"
     assert parsed["R_100"].cooldown_bars == 7
     assert parsed["1HZ15V"].description == "Volatility 15 (1s) Index"
     assert parsed["BOOM1000"].slack_channel == "C0CJWBE5E2Z"
-    assert parsed["BOOM1000"].stoat_channel_key == "crash-boom"
+    assert parsed["BOOM1000"].gchat_channel_key == "crash-boom"
     assert parsed["frxEURUSD"].slack_channel == "C0CJWBHVAMT"
-    assert parsed["frxEURUSD"].stoat_channel_key == "forex-majors"
+    assert parsed["frxEURUSD"].gchat_channel_key == "forex-majors"
     assert parsed["cryBTCUSD"].slack_channel == "C0CK3GYBY7K"
-    assert parsed["cryBTCUSD"].stoat_channel_key == "crypto-signals"
+    assert parsed["cryBTCUSD"].gchat_channel_key == "crypto-signals"
     assert parsed["cryBTCUSD"].primary_timeframe == 300
     assert parsed["cryBTCUSD"].higher_timeframe is None
 
     from bot.config.settings import load_settings
 
     loaded = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
-    assert loaded.symbols["frxEURUSD"].stoat_channel_key == "forex-majors"
-    assert loaded.symbols["frxXAUUSD"].stoat_channel_key == "metals"
-    assert loaded.symbols["R_100"].stoat_channel_key == "volatility-indices"
+    assert loaded.symbols["frxEURUSD"].gchat_channel_key == "forex-majors"
+    assert loaded.symbols["frxXAUUSD"].gchat_channel_key == "metals"
+    assert loaded.symbols["R_100"].gchat_channel_key == "volatility-indices"
 
 
 def test_normalize_symbol_description_all_asset_classes() -> None:
@@ -343,9 +342,10 @@ async def test_intrabar_position_monitor_locks_profit_and_closes_cleanly(tmp_pat
             metadata={
                 "slack_channel": "C0CJWBD99QD",
                 "slack_thread_ts": "1795543168.175089",
-                "stoat_channel": "01M9TZ98SDBGMDTWPGQX6BQXJ8",
-                "stoat_channel_key": "volatility-indices",
-                "stoat_message_id": "01STOAT_OPEN_1",
+                "gchat_space": "spaces/AAAABBBB",
+                "gchat_channel_key": "volatility-indices",
+                "gchat_thread_name": "spaces/AAAABBBB/threads/TRD1",
+                "gchat_thread_key": "trade-TRD-INTRA-1",
             },
         )
         orch.open_positions.append(pos)
@@ -359,16 +359,18 @@ async def test_intrabar_position_monitor_locks_profit_and_closes_cleanly(tmp_pat
         assert len(orch.notifier.slack.sent_messages) == 1
         assert orch.notifier.slack.sent_messages[0]["reply_broadcast"] is True
         assert orch.notifier.slack.sent_messages[0]["thread_ts"] == "1795543168.175089"
-        assert len(orch.notifier.stoat.sent_messages) == 1
-        assert orch.notifier.stoat.sent_messages[0]["reply_to_id"] == "01STOAT_OPEN_1"
-        assert orch.notifier.stoat.sent_messages[0]["channel_key"] == "volatility-indices"
+        assert len(orch.notifier.gchat.sent_messages) == 1
+        assert orch.notifier.gchat.sent_messages[0]["thread_name"] == "spaces/AAAABBBB/threads/TRD1"
+        assert orch.notifier.gchat.sent_messages[0]["thread_key"] == "trade-TRD-INTRA-1"
+        assert orch.notifier.gchat.sent_messages[0]["channel_key"] == "volatility-indices"
 
         # Pullback touches locked stop intra-bar -> closes cleanly as PROFIT_LOCK_STOP
         hit_bar = Candle("R_100", 900, int(now.timestamp()), 102.2, 102.2, 100.8, 100.9, is_closed=False)
         await orch._monitor_open_position_intrabar(pos, hit_bar, profile)
         assert pos not in orch.open_positions
-        assert len(orch.notifier.stoat.sent_messages) == 2
-        assert orch.notifier.stoat.sent_messages[1]["reply_to_id"] == "01STOAT_OPEN_1"
+        assert len(orch.notifier.gchat.sent_messages) == 2
+        assert orch.notifier.gchat.sent_messages[1]["thread_name"] == "spaces/AAAABBBB/threads/TRD1"
+        assert orch.notifier.gchat.sent_messages[1]["thread_key"] == "trade-TRD-INTRA-1"
         closed = orch.storage.load_closed_trades(limit=5)
         assert len(closed) == 1
         assert closed[0].exit_reason == ExitReason.PROFIT_LOCK_STOP
