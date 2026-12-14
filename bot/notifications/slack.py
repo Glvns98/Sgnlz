@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -189,10 +190,22 @@ class SlackNotifier:
                 if self.settings.slack_webhook_url:
                     wh_payload: dict[str, Any] = {"text": text}
                     _attach(wh_payload)
-                    async with session.post(self.settings.slack_webhook_url, json=wh_payload) as resp:
-                        ok = resp.status < 300
-                        logger.info("Slack webhook delivery status=%s ok=%s", resp.status, ok)
-                        return SlackDeliveryResult(ok=ok, channel=target_channel)
+                    for attempt in range(3):
+                        async with session.post(self.settings.slack_webhook_url, json=wh_payload) as resp:
+                            if resp.status == 429 and attempt < 2:
+                                try:
+                                    retry_sec = float(resp.headers.get("Retry-After", "1.0"))
+                                except ValueError:
+                                    retry_sec = 1.0
+                                await asyncio.sleep(min(max(retry_sec, 0.3), 3.0))
+                                continue
+                            ok = resp.status < 300
+                            logger.info("Slack webhook delivery status=%s ok=%s", resp.status, ok)
+                            return SlackDeliveryResult(
+                                ok=ok,
+                                channel=target_channel,
+                                error=None if ok else f"http_{resp.status}",
+                            )
                 if self.settings.slack_bot_token and target_channel:
                     headers = {"Authorization": f"Bearer {self.settings.slack_bot_token}"}
                     payload: dict[str, Any] = {"channel": target_channel, "text": text}
@@ -201,29 +214,37 @@ class SlackNotifier:
                         payload["thread_ts"] = thread_ts
                         if reply_broadcast:
                             payload["reply_broadcast"] = True
-                    async with session.post(
-                        "https://slack.com/api/chat.postMessage",
-                        headers=headers,
-                        json=payload,
-                    ) as resp:
-                        data = await resp.json()
-                        ok = bool(data.get("ok"))
-                        if ok:
-                            logger.info(
-                                "Slack message posted to %s (ts=%s, thread_ts=%s, broadcast=%s)",
-                                data.get("channel"),
-                                data.get("ts"),
-                                thread_ts,
-                                reply_broadcast,
-                            )
-                            return SlackDeliveryResult(
-                                ok=True,
-                                channel=str(data.get("channel", target_channel)),
-                                ts=str(data.get("ts")) if data.get("ts") else None,
-                            )
-                        err = str(data.get("error", "unknown_error"))
-                        logger.warning("Slack chat.postMessage error (%s): %s", target_channel, err)
-                        return SlackDeliveryResult(ok=False, channel=target_channel, error=err)
+                    for attempt in range(3):
+                        async with session.post(
+                            "https://slack.com/api/chat.postMessage",
+                            headers=headers,
+                            json=payload,
+                        ) as resp:
+                            data = await resp.json()
+                            err = str(data.get("error", "unknown_error"))
+                            if (resp.status == 429 or err == "ratelimited") and attempt < 2:
+                                try:
+                                    retry_sec = float(resp.headers.get("Retry-After", "1.0"))
+                                except ValueError:
+                                    retry_sec = 1.0
+                                await asyncio.sleep(min(max(retry_sec, 0.3), 3.0))
+                                continue
+                            ok = bool(data.get("ok"))
+                            if ok:
+                                logger.info(
+                                    "Slack message posted to %s (ts=%s, thread_ts=%s, broadcast=%s)",
+                                    data.get("channel"),
+                                    data.get("ts"),
+                                    thread_ts,
+                                    reply_broadcast,
+                                )
+                                return SlackDeliveryResult(
+                                    ok=True,
+                                    channel=str(data.get("channel", target_channel)),
+                                    ts=str(data.get("ts")) if data.get("ts") else None,
+                                )
+                            logger.warning("Slack chat.postMessage error (%s): %s", target_channel, err)
+                            return SlackDeliveryResult(ok=False, channel=target_channel, error=err)
         except Exception as exc:
             logger.warning("Slack delivery failed safely: %s", exc)
             return SlackDeliveryResult(ok=False, channel=target_channel, error=str(exc))

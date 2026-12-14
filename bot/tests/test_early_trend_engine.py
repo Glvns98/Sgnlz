@@ -646,3 +646,178 @@ def test_adaptive_stop_manager_tracks_early_trend() -> None:
     st = replace(make_market_state(symbol="OTC_NDX", close=103.0, range_ma=3.0, momentum_state=MomentumState.STRONG_BEARISH), early_trend=et_trail)
     new_sl = sm.compute_dynamic_trailing_stop(pos, st, SymbolProfile(symbol="OTC_NDX"))
     assert new_sl > 100.8
+
+
+def test_early_trend_confidence_calibration_passes_b_plus_floor() -> None:
+    """Both M1 (0.045) and M5 (0.055) threshold crossings must score >= 0.74 (B+) and scale monotonically."""
+    profile = SymbolProfile(symbol="stpRNG", min_confidence=0.58)
+    for edge_th in (0.045, 0.055):
+        sig_eng = EarlyTrendSignalEngine(EarlyTrendConfig(edge_threshold=edge_th))
+        snap_low = EarlyTrendSnapshot(
+            atr=2.0,
+            kalman_vel_z=0.3,
+            kalman_acc_z=0.2,
+            roc_accel=0.1,
+            cusum_signed=0.1,
+            vol_expansion=0.1,
+            vol_delta=0.1,
+            clv_impulse=0.4,
+            struct_bos=0.0,
+            sweep_reject=0.0,
+            overextension_z=0.1,
+            ext_12=0.1,
+            ker_12=0.4,
+            causal_vr_regime=0.05,
+            causal_persistence=0.55,
+            p_long=0.53,
+            p_short=0.47,
+            edge_long=edge_th + 0.001,
+            prev_edge_long=0.01,
+            pred_r6=0.05,
+            exhaustion_pressure=0.1,
+            is_ready=True,
+        )
+        sig_low = sig_eng.evaluate(replace(make_market_state(symbol="stpRNG", epoch=1767225600), early_trend=snap_low), profile)
+        assert sig_low.signal_type in (SignalType.NEW_OPPORTUNITY, SignalType.CONTINUATION)
+        assert sig_low.confidence >= 0.74
+
+        sig_eng.reset()
+        snap_high = replace(snap_low, edge_long=edge_th + 0.06, pred_r6=0.40)
+        sig_high = sig_eng.evaluate(replace(make_market_state(symbol="stpRNG", epoch=1767226200), early_trend=snap_high), profile)
+        assert sig_high.confidence > sig_low.confidence
+        assert sig_high.confidence >= 0.90
+
+
+def test_orchestrator_round_robin_and_backoff(tmp_path) -> None:
+    import asyncio
+
+    from bot.app.lifecycle import EngineOrchestrator
+    from bot.config.settings import load_settings
+    from bot.core.enums import OperatingMode
+    from bot.deriv.client import DerivAPIError
+
+    base_settings = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
+    assert base_settings.deriv.max_requests_per_sec == 3.0
+
+    test_symbols = {
+        sym: SymbolProfile(symbol=sym, enabled=True, exchange_is_open=True)
+        for sym in ("1HZ100V", "BOOM500", "R_100", "stpRNG")
+    }
+    cfg = base_settings.model_copy(
+        update={
+            "mode": OperatingMode.ANALYSIS_ONLY,
+            "symbols": test_symbols,
+            "storage": base_settings.storage.model_copy(update={"sqlite_path": str(tmp_path / "rr.db")}),
+            "logging": base_settings.logging.model_copy(update={"json_log_path": str(tmp_path / "rr.jsonl")}),
+            "notifications": base_settings.notifications.model_copy(
+                update={"slack_enabled": False, "stoat_enabled": False, "reddit_enabled": False}
+            ),
+        }
+    )
+    orch = EngineOrchestrator(cfg, show_dashboard=False)
+    try:
+        assert orch.client._rate_limiter.capacity <= 4.0
+
+        # Cursor rotation ensures stpRNG advances to front across sweeps while open positions stay first
+        order_0 = [p.symbol for p in orch._ordered_poll_profiles(set())]
+        assert order_0 == ["1HZ100V", "BOOM500", "R_100", "stpRNG"]
+        orch._sweep_cursor = 3
+        assert [p.symbol for p in orch._ordered_poll_profiles(set())][0] == "stpRNG"
+        orch._sweep_cursor = 2
+        order_2 = [p.symbol for p in orch._ordered_poll_profiles({"R_100"})]
+        assert order_2[0] == "R_100"
+        assert order_2[1] == "stpRNG"
+
+        # Non-ratelimit DerivAPIError backs off offending symbol for 300s without crashing
+        async def _verify_backoff() -> None:
+            orch._sweep_cursor = 0
+            orch.client._connected = True
+            orch.client._ws = object()  # type: ignore[assignment]
+            calls: list[str] = []
+
+            async def _fake_poll(sym: str, tf: int, count: int = 5):
+                calls.append(sym)
+                if sym == "1HZ100V":
+                    raise DerivAPIError("InvalidSymbol", "No ticks for symbol")
+                return [], None
+
+            orch.market_data.poll_candles_and_forming = _fake_poll  # type: ignore[method-assign]
+            # Simulate one sweep manually via _poll_sweep_loop with short sleep/stop
+            orig_wait = asyncio.wait_for
+
+            async def _fast_wait(coro, timeout=None):
+                if timeout == orch.settings.deriv.poll_interval_sec:
+                    if orch._poll_sweeps >= 1:
+                        orch.request_stop()
+                        return True
+                    raise TimeoutError
+                return await orig_wait(coro, timeout=timeout)
+
+            orch.settings = orch.settings.model_copy(update={"deriv": orch.settings.deriv.model_copy(update={"discover_all_symbols": False})})
+            orig_wait_patch = asyncio.wait_for
+            asyncio.wait_for = _fast_wait  # type: ignore[assignment]
+            try:
+                await orch._poll_sweep_loop()
+            finally:
+                asyncio.wait_for = orig_wait_patch  # type: ignore[assignment]
+
+            assert "1HZ100V" in orch._symbol_backoff_until
+            assert "stpRNG" in calls
+
+        asyncio.run(_verify_backoff())
+    finally:
+        orch.storage.close()
+
+
+def test_slack_notifier_retries_on_429() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from bot.config.settings import NotificationSettings
+    from bot.notifications.slack import SlackNotifier
+
+    class _FakeResp:
+        def __init__(self, status: int, headers: dict[str, str], payload: dict[str, object]) -> None:
+            self.status = status
+            self.headers = headers
+            self._payload = payload
+
+        async def json(self) -> dict[str, object]:
+            return self._payload
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class _FakeSession:
+        def __init__(self, responses: list[_FakeResp]) -> None:
+            self._responses = responses
+            self.calls = 0
+
+        def post(self, *_args, **_kwargs):
+            resp = self._responses[self.calls]
+            self.calls += 1
+            return resp
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    async def _run() -> None:
+        notifier = SlackNotifier(NotificationSettings(slack_enabled=True, slack_bot_token="xoxb-test", slack_channel="C0TEST"))
+        fake_sess = _FakeSession(
+            [
+                _FakeResp(429, {"Retry-After": "0.1"}, {"ok": False, "error": "ratelimited"}),
+                _FakeResp(200, {}, {"ok": True, "channel": "C0TEST", "ts": "1797280000.000100"}),
+            ]
+        )
+        with patch("bot.notifications.slack.aiohttp.ClientSession", return_value=fake_sess):
+            res = await notifier.send("hello test", channel="C0TEST")
+        assert res.ok is True
+        assert fake_sess.calls == 2
+
+    asyncio.run(_run())

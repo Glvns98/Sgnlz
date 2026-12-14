@@ -12,7 +12,7 @@ Only real engine values are rendered. Estimated targets are always labelled as e
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from bot.config.settings import ManagementSettings, SymbolProfile
@@ -72,6 +72,8 @@ class TradeOpenedBundle:
     slack_text: str
     slack_blocks: list[dict[str, Any]]
     slack_color: str = COLOR_LONG
+    stoat_content: str = ""
+    stoat_embeds: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,8 @@ class CommentBundle:
     slack_text: str
     slack_blocks: list[dict[str, Any]]
     slack_color: str = COLOR_LONG
+    stoat_content: str = ""
+    stoat_embeds: list[dict[str, Any]] = field(default_factory=list)
 
 
 def score_and_grade(confidence: float) -> tuple[int, str]:
@@ -503,12 +507,44 @@ def build_trade_opened_bundle(
     if has_strength:
         slack_parts.append(f"{grade_badge} ({score}/100)")
 
+    # ---- Stoat (Clean CommonMark + SendableEmbed) ----
+    stoat_quote_lines = [f"> {quote_hdr}"]
+    for label, price, r_str in rows:
+        px_str = format_price(price)
+        pct_str = _move_pct_str(price, entry)
+        if label == "ENTRY":
+            stoat_quote_lines.append(f"> **📍 ENTRY · `{px_str}`** · Market")
+        elif label == "STOP":
+            stoat_quote_lines.append(f"> 🛑 **STOP** · `{px_str}` · `{r_str}` ({pct_str})")
+        else:
+            role = _TARGET_ROLE.get(label, "Target")
+            stoat_quote_lines.append(f"> 🎯 **{label}** · `{px_str}` · `{r_str}` ({pct_str}) · {role}")
+
+    stoat_desc_lines = [
+        " · ".join(meta_pills),
+        "",
+        "\n".join(stoat_quote_lines),
+        "",
+        f"**Stage:** {_stage_trail(0, reddit=True)}",
+        f"*{est_note} · Live updates follow as replies · ID: `{position.trade_id}`*",
+    ]
+    stoat_content = f"{emoji} **{dir_label}** · {desc} (`{position.symbol}`) · `{tf_code}`"
+    stoat_embeds = [
+        {
+            "title": f"{emoji} {dir_label} · {desc} ({position.symbol})"[:100],
+            "description": "\n".join(stoat_desc_lines)[:1950],
+            "colour": _direction_color(position.direction),
+        }
+    ]
+
     return TradeOpenedBundle(
         title=title,
         reddit_markdown=reddit_md,
         slack_text=" · ".join(slack_parts),
         slack_blocks=blocks,
         slack_color=_direction_color(position.direction),
+        stoat_content=stoat_content,
+        stoat_embeds=stoat_embeds,
     )
 
 
@@ -634,11 +670,34 @@ def build_management_comment_bundle(
     ]
 
     slack_text = f"{icon} {action_title} · {sym_plain} · {cur:+.2f}R · {health} · Stop {old_px} ➜ {new_px}"
+    stoat_color = _HEALTH_COLORS.get(health, COLOR_PROTECTED)
+    stoat_desc = "\n".join(
+        [
+            f"**`{cur:+.2f}R`** · {health} · `{dur_str}`",
+            "",
+            f"> **Price:** `{cur_px}` (`{cur:+.2f}R`) · Entry `{entry_px}`",
+            f"> **Stop:** `{old_px}` ➜ **`{new_px}`** · Locked **`{locked:+.2f}R`**",
+            f"> **Peak:** `{event.mfe_r:+.2f}R` · **Next:** {next_str}",
+            "",
+            f"**Stage:** {_stage_trail(stage_idx, reddit=True)}",
+            f"*Live position update · ID: `{position.trade_id}`*",
+        ]
+    )
+    stoat_content = f"{icon} **{action_title}** · {desc} (`{position.symbol}`) · `{cur:+.2f}R`"
+    stoat_embeds = [
+        {
+            "title": f"{icon} {action_title} · {sym_plain}"[:100],
+            "description": stoat_desc[:1950],
+            "colour": stoat_color,
+        }
+    ]
     return CommentBundle(
         reddit_markdown=reddit_md,
         slack_text=slack_text,
         slack_blocks=slack_blocks,
-        slack_color=_HEALTH_COLORS.get(health, COLOR_PROTECTED),
+        slack_color=stoat_color,
+        stoat_content=stoat_content,
+        stoat_embeds=stoat_embeds,
     )
 
 
@@ -742,11 +801,34 @@ def build_position_warning_comment_bundle(
         f"{headline} · {sym_plain} · {cur:+.2f}R · {health} · "
         f"Protective SL {stop_px} ({remaining_to_stop_r:.2f}R buffer)"
     )
+    stoat_color = _HEALTH_COLORS.get(health, COLOR_WATCH)
+    stoat_desc = "\n".join(
+        [
+            f"**`{cur:+.2f}R`** · {health} · Buffer **`{remaining_to_stop_r:.2f}R`** · `{dur_str}`",
+            "",
+            f"> **Price:** `{cur_px}` (`{cur:+.2f}R`) · Entry `{entry_px}`",
+            f"> **Protective SL:** `{stop_px}` (`{stop_r:+.2f}R`) · Buffer **`{remaining_to_stop_r:.2f}R`**",
+            f"> **Range:** Peak `{position.mfe_r:+.2f}R` · Dip `{position.mae_r:+.2f}R`",
+            "",
+            f"**Stage:** {_stage_trail(stage_idx, reddit=True)}",
+            f"*Position active · ID: `{position.trade_id}`*",
+        ]
+    )
+    stoat_content = f"{headline} · {desc} (`{position.symbol}`) · `{cur:+.2f}R`"
+    stoat_embeds = [
+        {
+            "title": f"{headline} · {sym_plain}"[:100],
+            "description": stoat_desc[:1950],
+            "colour": stoat_color,
+        }
+    ]
     return CommentBundle(
         reddit_markdown=reddit_md,
         slack_text=slack_text,
         slack_blocks=slack_blocks,
-        slack_color=_HEALTH_COLORS.get(health, COLOR_WATCH),
+        slack_color=stoat_color,
+        stoat_content=stoat_content,
+        stoat_embeds=stoat_embeds,
     )
 
 
@@ -842,9 +924,31 @@ def build_trade_closed_comment_bundle(
     ]
 
     slack_text = f"{headline} · {sym_plain} · {exit_label}"
+    stoat_desc = "\n".join(
+        [
+            " · ".join(sub_parts),
+            "",
+            f"> **Result:** **`{r:+.2f}R`** · {exit_label}",
+            f"> **Path:** `{entry_px}` ➜ **`{exit_px}`**",
+            f"> **Range:** Peak `{trade.mfe:+.2f}R` · Dip `{trade.mae:+.2f}R` · `{dur_str}` ({trade.bars_held} bars)",
+            "",
+            f"**Stage:** {_stage_trail(4, reddit=True)}",
+            f"*Trade settled · ID: `{trade.trade_id}`*",
+        ]
+    )
+    stoat_content = f"{headline} · {desc} (`{trade.symbol}`) · {exit_label}"
+    stoat_embeds = [
+        {
+            "title": f"{headline} · {sym_plain}"[:100],
+            "description": stoat_desc[:1950],
+            "colour": color,
+        }
+    ]
     return CommentBundle(
         reddit_markdown=reddit_md,
         slack_text=slack_text,
         slack_blocks=slack_blocks,
         slack_color=color,
+        stoat_content=stoat_content,
+        stoat_embeds=stoat_embeds,
     )

@@ -1,16 +1,26 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+
+vi.mock('@devvit/web/server', () => ({
+  notifications: {},
+  reddit: {},
+  redis: {},
+  settings: {},
+}));
+
 import { MARKET_CHANNELS, getChannelDef } from '../src/shared/channels.js';
 import type { PulseItemDto, SignalDto, TradeEventDto } from '../src/shared/types.js';
 import { BridgeClient, BridgeClientError } from '../src/server/bridgeClient.js';
 import {
+  FALLBACK_SLACK_CHANNEL_IDS,
   SlackRelayClient,
   SlackRelayError,
   computeLocalPositionSize,
   parseSlackMessage,
   slackToMarkdown,
 } from '../src/server/slackRelay.js';
+import { selectFairSignalsForTick } from '../src/server/syncService.js';
 import {
   appendRedditMentions,
   buildLiveFlairText,
@@ -177,7 +187,7 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
     expect(cfg.scheduler.tasks['sync-signals'].cron).toBe('*/2 * * * *');
     expect(cfg.settings.global.slackBotToken.isSecret).toBe(true);
     expect(cfg.settings.global.slackBotToken.defaultValue).toBeUndefined();
-    expect(cfg.settings.subreddit.redditMinGrade.defaultValue).toBe('B+');
+    expect(cfg.settings.subreddit.redditMinGrade.defaultValue).toBe('B');
     expect(cfg.settings.subreddit.alertUsernames.defaultValue).toBe('');
     expect(cfg.settings.subreddit.dmPositionUpdates.defaultValue).toBe(true);
     expect(cfg.settings.subreddit.mentionOnUpdates.defaultValue).toBe(true);
@@ -1510,6 +1520,130 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       expect(m1ProvParsed.card.entry).toBe(21500);
       expect(m1ProvParsed.card.sl).toBe(21490);
       expect(m1ProvParsed.card.tp1).toBe(21512);
+    }
+  });
+
+  it('extracts exact symbol on (1s) Volatility Indices & Step Indices and distributes channels round-robin without starvation', async () => {
+    const makeM1Msg = (
+      chName: string,
+      chId: string,
+      tsEpoch: number,
+      headerText: string,
+      fallbackText: string,
+      gradeScoreTag: string
+    ) =>
+      parseSlackMessage(chName, chId, {
+        ts: `${tsEpoch}.000100`,
+        text: fallbackText,
+        attachments: [
+          {
+            color: '#00D68F',
+            blocks: [
+              { type: 'header', text: { type: 'plain_text', text: headerText } },
+              {
+                type: 'rich_text',
+                elements: [
+                  {
+                    type: 'rich_text_section',
+                    elements: [
+                      { type: 'tag', text: 'LONG', color: 'green' },
+                      { type: 'tag', text: 'M1', color: 'blue' },
+                      { type: 'tag', text: 'PROVISIONAL', color: 'orange' },
+                      { type: 'tag', text: gradeScoreTag, color: 'orange' },
+                      { type: 'tag', text: 'Fixed Target', color: 'gray' },
+                    ],
+                  },
+                  {
+                    type: 'rich_text_quote',
+                    elements: [
+                      {
+                        type: 'text',
+                        text: 'TARGET 2,417.55  +1.4R · Fixed\nENTRY 2,410.55  Market\nSTOP 2,405.55  -1.0R',
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: 'context',
+                elements: [{ type: 'mrkdwn', text: `*Entry* › BE · #${chName} · ID: \`TRD-${tsEpoch}\`` }],
+              },
+            ],
+          },
+        ],
+      });
+
+    const hz100 = makeM1Msg(
+      'volatility-indices',
+      'C0CJWBD99QD',
+      1797280100,
+      'LONG · Volatility 100 (1s) Index (1HZ100V)',
+      '🟢 LONG · Volatility 100 (1s) Index (1HZ100V) · M1 · 🔥 B+ (75/100)',
+      'B+ · 75/100'
+    );
+    expect(hz100?.kind).toBe('signal');
+    if (hz100?.kind === 'signal') {
+      expect(hz100.symbol).toBe('1HZ100V');
+      expect(hz100.name).toBe('Volatility 100 (1s) Index');
+      expect(hz100.grade).toBe('B+');
+      expect(hz100.score).toBe(75);
+      expect(hz100.card.tf).toBe('1m');
+      expect(hz100.title).toContain('1HZ100V');
+      expect(hz100.title).not.toContain('(1s) · M1');
+    }
+
+    const stp = makeM1Msg(
+      'step-indices',
+      'C0CJWBERH4M',
+      1797280090,
+      'LONG · Step Index 500 (stpRNG5)',
+      '🟢 LONG · Step Index 500 (stpRNG5) · M1 · 🔥 B+ (74/100)',
+      'B+ · 74/100'
+    );
+    expect(stp?.kind).toBe('signal');
+    if (stp?.kind === 'signal') {
+      expect(stp.symbol).toBe('stpRNG5');
+      expect(stp.name).toBe('Step Index 500');
+      expect(stp.grade).toBe('B+');
+    }
+
+    // Round-robin fairness: even with 10 newer crash-boom signals, volatility-indices & step-indices are included
+    const crashBoomBatch = Array.from({ length: 10 }, (_, idx) =>
+      makeM1Msg(
+        'crash-boom',
+        'C0CJWBE5E2Z',
+        1797280500 - idx,
+        'LONG · Boom 500 Index (BOOM500)',
+        '🟢 LONG · Boom 500 Index (BOOM500) · M1 · 🏆 A (82/100)',
+        'A · 82/100'
+      )
+    );
+    const allNewestFirst = [...crashBoomBatch, hz100, stp].filter(
+      (s): s is Extract<typeof s, { kind: 'signal' }> => Boolean(s && s.kind === 'signal')
+    );
+    const chosen = selectFairSignalsForTick(allNewestFirst, 6);
+    expect(chosen).toHaveLength(6);
+    const chosenChannels = new Set(chosen.map((c) => c.channelName));
+    expect(chosenChannels.has('crash-boom')).toBe(true);
+    expect(chosenChannels.has('volatility-indices')).toBe(true);
+    expect(chosenChannels.has('step-indices')).toBe(true);
+
+    // Channel discovery fills canonical volatility-indices & step-indices fallback IDs
+    const mockFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({ ok: true, channels: [{ id: 'C0CJWBE5E2Z', name: 'crash-boom' }] }),
+    }));
+    vi.stubGlobal('fetch', mockFetch);
+    try {
+      const relay = new SlackRelayClient('xoxb-test');
+      const map = await relay.discoverChannels();
+      expect(map['volatility-indices']).toBe(FALLBACK_SLACK_CHANNEL_IDS['volatility-indices']);
+      expect(map['step-indices']).toBe(FALLBACK_SLACK_CHANNEL_IDS['step-indices']);
+      expect(map['crash-boom']).toBe('C0CJWBE5E2Z');
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

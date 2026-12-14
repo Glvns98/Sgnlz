@@ -138,12 +138,12 @@
         "type": "select",
         "label": "Minimum Grade for Individual Subreddit Signal Posts",
         "helpText": "Controls Reddit posting pace (all signals remain visible inside the Interactive Command Center).",
-        "defaultValue": "B+",
+        "defaultValue": "B",
         "options": [
           { "label": "A+ only (~1/day, sniper)", "value": "A+" },
-          { "label": "A and above (~2-3/day, selective)", "value": "A" },
-          { "label": "B+ and above (Recommended · match Slack default)", "value": "B+" },
-          { "label": "B and above (~3-4/day)", "value": "B" },
+          { "label": "A and above (selective)", "value": "A" },
+          { "label": "B+ and above (high conviction)", "value": "B+" },
+          { "label": "B and above (Recommended · all M1/M5 live signals)", "value": "B" },
           { "label": "All grades", "value": "ALL" }
         ]
       },

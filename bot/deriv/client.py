@@ -36,7 +36,7 @@ class TokenBucketRateLimiter:
 
     def __init__(self, rate_per_sec: float, capacity: float | None = None) -> None:
         self.rate = max(0.5, rate_per_sec)
-        self.capacity = capacity if capacity is not None else max(2.0, self.rate * 2.0)
+        self.capacity = capacity if capacity is not None else min(max(2.0, self.rate), 4.0)
         self._tokens = self.capacity
         self._last = time.monotonic()
         self._lock = asyncio.Lock()

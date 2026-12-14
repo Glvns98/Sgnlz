@@ -186,8 +186,9 @@ app.post('/internal/triggers/app-upgrade', async (_req, res) => {
       const cleanup = await removeCommandCenterAndUpgradeSignalCards(subredditName);
       const s = await syncSignalsAndLifecycle(subredditName);
       const p = await syncPulsesAndEod(subredditName);
+      const byCh = Object.entries(s.postedByChannel).map(([k, v]) => `${k}:${v}`).join(',') || 'none';
       console.warn(
-        `[SYNC] onAppUpgrade r/${subredditName}: removedCC=${cleanup.removedCommandCenters.join(',')} upgradedCards=${cleanup.upgradedSignalCards.join(',')} found=${s.totalFound} seen=${s.alreadySeen} postedSignals=${s.postedSignals} postedEvents=${s.postedEvents} signalPosts=${s.postIds.join(',')} postedPulses=${p.postedPulses}`
+        `[SYNC] onAppUpgrade r/${subredditName}: minGrade=${s.minGrade} removedCC=${cleanup.removedCommandCenters.join(',')} upgradedCards=${cleanup.upgradedSignalCards.join(',')} found=${s.totalFound} seen=${s.alreadySeen} skipped=${s.skipped} postedSignals=${s.postedSignals} byCh=${byCh} postedEvents=${s.postedEvents} signalPosts=${s.postIds.join(',')} postedPulses=${p.postedPulses}`
       );
     } catch (err) {
       console.error('onAppUpgrade setup error:', err);
@@ -221,8 +222,9 @@ app.post('/internal/scheduler/sync-signals', async (_req, res) => {
   }
   try {
     const result = await syncSignalsAndLifecycle(subredditName);
+    const byCh = Object.entries(result.postedByChannel).map(([k, v]) => `${k}:${v}`).join(',') || 'none';
     console.warn(
-      `[SYNC] sync-signals r/${subredditName}: found=${result.totalFound} seen=${result.alreadySeen} signals=${result.postedSignals} events=${result.postedEvents} skipped=${result.skipped} posts=${result.postIds.join(',')}`
+      `[SYNC] sync-signals r/${subredditName}: minGrade=${result.minGrade} found=${result.totalFound} seen=${result.alreadySeen} signals=${result.postedSignals} byCh=${byCh} events=${result.postedEvents} skipped=${result.skipped} posts=${result.postIds.join(',')}`
     );
     res.status(200).json({ status: 'ok', ...result });
   } catch (err) {

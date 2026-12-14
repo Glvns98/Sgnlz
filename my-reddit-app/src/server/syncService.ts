@@ -1050,6 +1050,13 @@ export async function removeCommandCenterAndUpgradeSignalCards(subredditName: st
     }
   }
 
+  // 9. v0.0.20 upgrade: clear cached Slack channel map so canonical fallback IDs are populated
+  const chRefreshDone = await redis.get('ch:cleanup:v020:refreshChannelMap');
+  if (!chRefreshDone) {
+    await redis.del('ch:slackChannels');
+    await redis.set('ch:cleanup:v020:refreshChannelMap', 'done');
+  }
+
   return { removedCommandCenters, upgradedSignalCards };
 }
 
@@ -1107,17 +1114,57 @@ async function getFlairMap(subredditName: string): Promise<Record<string, string
   return refreshed ? (JSON.parse(refreshed) as Record<string, string>) : {};
 }
 
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function selectFairSignalsForTick(
+  qualifyingNewestFirst: ParsedSlackSignal[],
+  maxPerTick: number
+): ParsedSlackSignal[] {
+  if (maxPerTick <= 0 || qualifyingNewestFirst.length === 0) return [];
+  const buckets = new Map<string, ParsedSlackSignal[]>();
+  for (const sig of qualifyingNewestFirst) {
+    const arr = buckets.get(sig.channelName);
+    if (arr) arr.push(sig);
+    else buckets.set(sig.channelName, [sig]);
+  }
+  const orderedChannels = [...buckets.entries()]
+    .sort((a, b) => (b[1][0]?.publishedEpoch ?? 0) - (a[1][0]?.publishedEpoch ?? 0))
+    .map(([ch]) => ch);
+
+  const selected: ParsedSlackSignal[] = [];
+  const cursors = new Map<string, number>();
+  while (selected.length < maxPerTick) {
+    let addedInRound = false;
+    for (const ch of orderedChannels) {
+      const arr = buckets.get(ch) ?? [];
+      const idx = cursors.get(ch) ?? 0;
+      if (idx < arr.length) {
+        selected.push(arr[idx]);
+        cursors.set(ch, idx + 1);
+        addedInRound = true;
+        if (selected.length >= maxPerTick) break;
+      }
+    }
+    if (!addedInRound) break;
+  }
+  return selected;
+}
+
 async function collectRecentSlackItems(
   relay: SlackRelayClient,
   channelNames: string[],
   limitPerChannel = 15,
-  extraTrackedThreads: { channelId: string; channelName: string; parentTs: string }[] = []
+  extraTrackedThreads: { channelId: string; channelName: string; parentTs: string }[] = [],
+  options?: { onlyTrackedThreads?: boolean }
 ): Promise<{
   signals: ParsedSlackSignal[];
   lifecycles: ParsedSlackLifecycle[];
   pulses: ParsedSlackPulse[];
   channelMap: Record<string, string>;
 }> {
+  const onlyTrackedThreads = Boolean(options?.onlyTrackedThreads);
   const channelMap = await getSlackChannelMap(relay);
   const signals: ParsedSlackSignal[] = [];
   const lifecycles: ParsedSlackLifecycle[] = [];
@@ -1137,7 +1184,7 @@ async function collectRecentSlackItems(
           if (!parsed) continue;
           if (parsed.kind === 'signal') {
             signals.push(parsed);
-            if ((msg.reply_count ?? 0) > 0) threadParents.push(msg.ts);
+            if (!onlyTrackedThreads && (msg.reply_count ?? 0) > 0) threadParents.push(msg.ts);
           } else if (parsed.kind === 'lifecycle') {
             const k = `${chId}:${parsed.ts}`;
             if (!seenLifecycleTs.has(k)) {
@@ -1148,22 +1195,24 @@ async function collectRecentSlackItems(
             pulses.push(parsed);
           }
         }
-        for (const parentTs of threadParents.slice(0, 12)) {
-          fetchedThreads.add(`${chId}:${parentTs}`);
-          try {
-            const replies = await relay.fetchThreadReplies(chId, parentTs, 25);
-            for (const rep of replies) {
-              const parsedRep = parseSlackMessage(chName, chId, { ...rep, thread_ts: parentTs });
-              if (parsedRep?.kind === 'lifecycle') {
-                const k = `${chId}:${parsedRep.ts}`;
-                if (!seenLifecycleTs.has(k)) {
-                  seenLifecycleTs.add(k);
-                  lifecycles.push(parsedRep);
+        if (!onlyTrackedThreads) {
+          for (const parentTs of threadParents.slice(0, 12)) {
+            fetchedThreads.add(`${chId}:${parentTs}`);
+            try {
+              const replies = await relay.fetchThreadReplies(chId, parentTs, 25);
+              for (const rep of replies) {
+                const parsedRep = parseSlackMessage(chName, chId, { ...rep, thread_ts: parentTs });
+                if (parsedRep?.kind === 'lifecycle') {
+                  const k = `${chId}:${parsedRep.ts}`;
+                  if (!seenLifecycleTs.has(k)) {
+                    seenLifecycleTs.add(k);
+                    lifecycles.push(parsedRep);
+                  }
                 }
               }
+            } catch (repErr) {
+              console.warn(`Failed reading Slack thread ${parentTs} in #${chName}:`, repErr);
             }
-          } catch (repErr) {
-            console.warn(`Failed reading Slack thread ${parentTs} in #${chName}:`, repErr);
           }
         }
       } catch (err) {
@@ -1207,14 +1256,25 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
   totalFound: number;
   alreadySeen: number;
   postIds: string[];
+  postedByChannel: Record<string, number>;
+  minGrade: string;
 }> {
   const autoSignals = (await settings.get<boolean>('autoPostSignals')) ?? true;
   const autoLifecycle = (await settings.get<boolean>('autoCommentLifecycle')) ?? true;
+  const minGrade = normalizeSelectValue(await settings.get('redditMinGrade'), 'B');
   if (!autoSignals && !autoLifecycle) {
-    return { postedSignals: 0, postedEvents: 0, skipped: 0, totalFound: 0, alreadySeen: 0, postIds: [] };
+    return {
+      postedSignals: 0,
+      postedEvents: 0,
+      skipped: 0,
+      totalFound: 0,
+      alreadySeen: 0,
+      postIds: [],
+      postedByChannel: {},
+      minGrade,
+    };
   }
 
-  const minGrade = normalizeSelectValue(await settings.get('redditMinGrade'), 'B+');
   const rawEnabled = await settings.get<string[]>('enabledChannels');
   const enabledChannels =
     Array.isArray(rawEnabled) && rawEnabled.length > 0
@@ -1224,7 +1284,14 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
   const relay = await getSlackRelay();
   const flairMap = await getFlairMap(subredditName);
   const activeTracked = await loadActiveTrackedPosts();
-  const { signals, lifecycles } = await collectRecentSlackItems(relay, enabledChannels, 15, activeTracked);
+  const deadlineMs = Date.now() + 22_000;
+  const { signals, lifecycles } = await collectRecentSlackItems(
+    relay,
+    enabledChannels,
+    35,
+    activeTracked,
+    { onlyTrackedThreads: true }
+  );
 
   // Cache latest parsed signals for fast Command Center & !calc / !scan lookups
   if (signals.length > 0) {
@@ -1236,14 +1303,15 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
   let skipped = 0;
   let alreadySeen = 0;
   const postIds: string[] = [];
+  const postedByChannel: Record<string, number> = {};
 
   // Only auto-post signals from the last 18 hours so old history doesn't flood on first boot
   const cutoffEpoch = Math.floor(Date.now() / 1000) - 18 * 3600;
 
   if (autoSignals) {
-    // Take newest qualifying signals first if many exist, up to 5 posts per 2-minute tick
+    // Evaluate all unseen signals and apply per-channel round-robin fairness up to 8 posts per tick
     const candidates = [...signals].reverse();
-    const toPost: ParsedSlackSignal[] = [];
+    const qualifying: ParsedSlackSignal[] = [];
     for (const sig of candidates) {
       if (sig.publishedEpoch < cutoffEpoch) continue;
       const seenKey = `ch:seen:slack:${sig.channelId}:${sig.ts}`;
@@ -1256,14 +1324,16 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
         skipped += 1;
         continue;
       }
-      toPost.push(sig);
-      if (toPost.length >= 5) break;
+      qualifying.push(sig);
     }
 
+    const toPost = selectFairSignalsForTick(qualifying, 8);
     for (const sig of toPost.reverse()) {
+      if (Date.now() > deadlineMs - 5_000) break;
       try {
         const postId = await submitSignalPost(subredditName, sig, flairMap);
         postedSignals += 1;
+        postedByChannel[sig.channelName] = (postedByChannel[sig.channelName] ?? 0) + 1;
         postIds.push(postId);
       } catch (err) {
         console.error(`Failed posting signal ${sig.symbol} to r/${subredditName}:`, err);
@@ -1272,25 +1342,59 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
   }
 
   if (autoLifecycle) {
-    for (const ev of lifecycles) {
+    const MAX_LIFECYCLE_PER_TICK = 5;
+    const prioritized = [...lifecycles].sort((a, b) => {
+      if (a.isFinal !== b.isFinal) return a.isFinal ? -1 : 1;
+      return a.publishedEpoch - b.publishedEpoch;
+    });
+    for (const ev of prioritized) {
+      if (postedEvents >= MAX_LIFECYCLE_PER_TICK || Date.now() > deadlineMs) break;
       const seenKey = `ch:seen:ev:${ev.channelId}:${ev.ts}`;
       if (await redis.get(seenKey)) continue;
       const postId = await redis.get(`ch:slackPost:${ev.channelId}:${ev.parentTs}`);
       if (!postId) {
         continue;
       }
-      try {
-        await applyLifecycleToSignalPost(subredditName, postId, ev, flairMap);
-        await redis.set(seenKey, 'commented');
-        postedEvents += 1;
-      } catch (err) {
-        console.error(`Failed commenting lifecycle ${ev.ts} on ${postId}:`, err);
+      let commented = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          if (postedEvents > 0 || attempt > 0) {
+            await sleepMs(attempt > 0 ? 5_200 : 450);
+          }
+          await applyLifecycleToSignalPost(subredditName, postId, ev, flairMap);
+          await redis.set(seenKey, 'commented');
+          postedEvents += 1;
+          commented = true;
+          break;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const isRateLimit = /RatelimitError|RESOURCE_EXHAUSTED/i.test(msg);
+          if (isRateLimit && attempt === 0 && Date.now() + 5_500 < deadlineMs) {
+            continue;
+          }
+          if (isRateLimit) {
+            console.warn(`Reddit comment rate limit on ${postId}; deferring remaining events to next tick`);
+            break;
+          }
+          console.error(`Failed commenting lifecycle ${ev.ts} on ${postId}:`, err);
+          break;
+        }
       }
+      if (!commented && Date.now() > deadlineMs) break;
     }
   }
 
   await redis.set('ch:lastSyncEpoch', String(Math.floor(Date.now() / 1000)));
-  return { postedSignals, postedEvents, skipped, totalFound: signals.length, alreadySeen, postIds };
+  return {
+    postedSignals,
+    postedEvents,
+    skipped,
+    totalFound: signals.length,
+    alreadySeen,
+    postIds,
+    postedByChannel,
+    minGrade,
+  };
 }
 
 export async function syncPulsesAndEod(subredditName: string): Promise<{ postedPulses: number; postIds: string[] }> {
@@ -1372,7 +1476,7 @@ export async function getLiveOverviewFromSlack(): Promise<BridgeOverviewDto> {
       strategy_mode: 'v3_regime',
       session_filter: true,
       edge_mode: 'advisory',
-      min_grade: normalizeSelectValue(await settings.get('redditMinGrade'), 'B+'),
+      min_grade: normalizeSelectValue(await settings.get('redditMinGrade'), 'B'),
       default_equity: 1000,
       default_risk_pct: 1.0,
     },

@@ -1039,8 +1039,12 @@ function parsePythonScalpSignal(
     .map((e) => ('text' in e && typeof e.text === 'string' ? slackToPlain(e.text) : ''))
     .join(' · ');
   const plainHeader = slackToPlain(header);
-  const symMatch = ctxText.match(/🏷️\s*([A-Za-z0-9_.-]+)/) || plainHeader.match(/\(([A-Za-z0-9_.-]+)\)/);
-  const symbol = symMatch?.[1] ?? channelName.toUpperCase();
+  const allParens = [...plainHeader.matchAll(/\(([A-Za-z0-9_.-]+)\)/g)].map((m) => m[1]);
+  const headerSym =
+    [...allParens].reverse().find((tok) => !/^\d+[smhdw]$/i.test(tok)) ??
+    allParens[allParens.length - 1];
+  const symMatch = ctxText.match(/🏷️\s*([A-Za-z0-9_.-]+)/)?.[1] ?? headerSym;
+  const symbol = symMatch ?? channelName.toUpperCase();
 
   const headerParts = plainHeader
     .split(/[│·]/)
@@ -1066,15 +1070,18 @@ function parsePythonScalpSignal(
   const idMatch = ctxText.match(/(?:🆔|ID:)\s*([A-Za-z0-9_-]+)/i);
   const signalId = idMatch?.[1] ?? `${symbol}-${publishedEpoch}-${direction}`;
 
-  const scoreMatch = combinedPlain.match(/(\d+(?:\.\d+)?)\/100/);
+  const fallbackPlain = slackToPlain(msg.text ?? '');
+  const scoreMatch = combinedPlain.match(/(\d+(?:\.\d+)?)\/100/) || fallbackPlain.match(/(\d+(?:\.\d+)?)\/100/);
   const score = scoreMatch ? Math.round(Number(scoreMatch[1])) : 0;
   const rtScoreBlock = blocks.find((b) => b.type === 'rich_text' && /\/100/.test(extractBlockPlainText(b)));
   const gradeSource = slackToPlain(
     allFields.find((f) => /Signal Strength/i.test(f.text ?? ''))?.text ??
       blocks.find((b) => b.type === 'section' && /\/100/.test(b.text?.text ?? ''))?.text?.text ??
-      (rtScoreBlock ? extractBlockPlainText(rtScoreBlock) : ctxText)
+      (rtScoreBlock ? extractBlockPlainText(rtScoreBlock) : `${ctxText} ${fallbackPlain}`)
   );
-  const gradeMatch = gradeSource.match(/(?:^|\s|·|\|)(A\+|A|B\+|B|C\+|C)(?=\s|$|·|\(|\|)/);
+  const gradeMatch =
+    gradeSource.match(/(?:^|\s|·|\|)(A\+|A|B\+|B|C\+|C)(?=\s|$|·|\(|\|)/) ||
+    fallbackPlain.match(/(?:^|\s|·|\|)(A\+|A|B\+|B|C\+|C)(?=\s|$|·|\(|\|)/);
   const grade = gradeMatch?.[1] ?? '';
 
   let entry = NaN;
@@ -1440,6 +1447,22 @@ export class SlackRelayError extends Error {
   }
 }
 
+export const FALLBACK_SLACK_CHANNEL_IDS: Record<string, string> = {
+  trading: 'C09C9FGM8QY',
+  'volatility-indices': 'C0CJWBD99QD',
+  'crash-boom': 'C0CJWBE5E2Z',
+  'step-indices': 'C0CJWBERH4M',
+  'jump-indices': 'C0CK3GTA76V',
+  'range-break': 'C0CKW1NCZR6',
+  'daily-reset': 'C0CJWBH79RT',
+  'forex-majors': 'C0CJWBHVAMT',
+  'forex-minors': 'C0CKW1QGPEU',
+  'fx-baskets': 'C0CJZM5LS4E',
+  metals: 'C0CK5BEUT1S',
+  'crypto-signals': 'C0CK3GYBY7K',
+  'stock-indices': 'C0CK1ERLNNN',
+};
+
 export class SlackRelayClient {
   private readonly token: string;
 
@@ -1453,18 +1476,27 @@ export class SlackRelayClient {
         'Slack relay token is not configured yet. Run `npx devvit settings set slackBotToken`.'
       );
     }
-    const resp = await fetch(`https://slack.com/api/${endpoint}`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        Accept: 'application/json',
-      },
-    });
-    const data = (await resp.json()) as { ok?: boolean; error?: string } & T;
-    if (!resp.ok || !data.ok) {
-      throw new SlackRelayError(`Slack API ${endpoint.split('?')[0]} failed: ${data.error ?? resp.status}`);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const resp = await fetch(`https://slack.com/api/${endpoint}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          Accept: 'application/json',
+        },
+      });
+      const data = (await resp.json()) as { ok?: boolean; error?: string } & T;
+      if ((resp.status === 429 || data.error === 'ratelimited') && attempt === 0) {
+        const ra = Number(resp.headers.get('Retry-After') ?? '1');
+        const delayMs = Math.round(Math.min(Math.max(Number.isFinite(ra) ? ra : 1, 0.4), 2.5) * 1000);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      if (!resp.ok || !data.ok) {
+        throw new SlackRelayError(`Slack API ${endpoint.split('?')[0]} failed: ${data.error ?? resp.status}`);
+      }
+      return data;
     }
-    return data;
+    throw new SlackRelayError(`Slack API ${endpoint.split('?')[0]} failed: ratelimited`);
   }
 
   async discoverChannels(): Promise<Record<string, string>> {
@@ -1473,22 +1505,39 @@ export class SlackRelayClient {
       'metals-commodities': 'metals',
     };
     const map: Record<string, string> = {};
-    let cursor = '';
-    for (let page = 0; page < 5; page++) {
-      const qs = `conversations.list?types=public_channel&exclude_archived=true&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-      const res = await this.api<{
-        channels?: { id: string; name: string }[];
-        response_metadata?: { next_cursor?: string };
-      }>(qs);
-      for (const ch of res.channels ?? []) {
-        const rawName = ch.name.toLowerCase();
-        const canonical = aliases[rawName] ?? rawName;
-        if (allowed.has(canonical)) {
-          map[canonical] = ch.id;
+    const listChannels = async (types: string): Promise<void> => {
+      let cursor = '';
+      for (let page = 0; page < 5; page++) {
+        const qs = `conversations.list?types=${types}&exclude_archived=true&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+        const res = await this.api<{
+          channels?: { id: string; name: string }[];
+          response_metadata?: { next_cursor?: string };
+        }>(qs);
+        for (const ch of res.channels ?? []) {
+          const rawName = ch.name.toLowerCase();
+          const canonical = aliases[rawName] ?? rawName;
+          if (allowed.has(canonical)) {
+            map[canonical] = ch.id;
+          }
         }
+        cursor = res.response_metadata?.next_cursor ?? '';
+        if (!cursor) break;
       }
-      cursor = res.response_metadata?.next_cursor ?? '';
-      if (!cursor) break;
+    };
+    try {
+      await listChannels('public_channel,private_channel');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/missing_scope/i.test(msg)) {
+        await listChannels('public_channel');
+      } else {
+        throw err;
+      }
+    }
+    for (const [chName, fallbackId] of Object.entries(FALLBACK_SLACK_CHANNEL_IDS)) {
+      if (allowed.has(chName) && !map[chName]) {
+        map[chName] = fallbackId;
+      }
     }
     return map;
   }

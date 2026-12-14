@@ -198,11 +198,12 @@ class EarlyTrendSignalEngine:
         d_sign = 1.0 if direction == TradeDirection.BUY else -1.0
         abs_edge = abs(el)
         aligned_r6 = max(0.0, d_sign * et.pred_r6)
+        excess = max(0.0, abs_edge - cfg.edge_threshold)
         confidence = max(
-            0.60,
+            0.74,
             min(
                 0.96,
-                0.62 + 2.40 * max(0.0, abs_edge - 0.025) + 0.05 * min(aligned_r6, 1.0),
+                0.74 + 2.60 * excess + 0.04 * min(aligned_r6, 1.0),
             ),
         )
         # Preserve signal flow without legacy over-filtering while honoring extreme user thresholds

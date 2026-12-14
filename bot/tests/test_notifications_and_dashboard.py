@@ -706,3 +706,283 @@ def test_explicit_tp_vs_dynamic_est_tp_and_concise_surfaces() -> None:
     assert s_md.index("**STOP**") < s_md.index("ENTRY") < s_md.index("**TP1**") < s_md.index("**TP2**") < s_md.index("**TP3**")
     s_quote = str(short_bundle.slack_blocks[1])
     assert "TP1" in s_quote and "STOP" in s_quote and "ENTRY" in s_quote
+
+
+def test_stoat_bundles_and_sanitizer() -> None:
+    now = datetime(2026, 1, 1, 13, 15, tzinfo=UTC)
+    profile = SymbolProfile(
+        symbol="R_100",
+        description="Volatility 100 Index",
+        slack_channel="C0CJWBD99QD",
+        stoat_channel="01M9TZ98SDBGMDTWPGQX6BQXJ8",
+        stoat_channel_key="volatility-indices",
+    )
+    ms = make_market_state(close=1653.50, val=7.1658, prev_val=3.8587, sqz_fired=True)
+    sig = TradeSignal(
+        signal_id="sig-stoat-1",
+        symbol="R_100",
+        direction=TradeDirection.BUY,
+        signal_type=SignalType.NEW_OPPORTUNITY,
+        squeeze_state=SqueezeState.SQUEEZE_OFF,
+        momentum_state=MomentumState.STRONG_BULLISH,
+        momentum_strength=0.82,
+        confidence=0.78,
+        regime=MarketRegime.EXPANSION_TREND,
+        timestamp=now,
+        timeframe_sec=300,
+        entry_price=1653.50,
+        suggested_stop=1622.00,
+        initial_risk_distance=31.50,
+    )
+    pos = Position(
+        trade_id="TRD-STOAT1",
+        idempotency_key="idem-stoat-1",
+        symbol="R_100",
+        direction=TradeDirection.BUY,
+        stage=TradeStage.ENTERED,
+        entry_price=1653.50,
+        current_price=1653.50,
+        initial_stop=1622.00,
+        current_stop=1622.00,
+        take_profit=None,
+        stake=100.0,
+        remaining_fraction=1.0,
+        multiplier=20.0,
+        initial_risk_amount=100.0,
+        initial_risk_distance=31.50,
+        opened_at=now,
+        last_updated_at=now,
+        bars_held=4,
+    )
+    opened = build_trade_opened_bundle(pos, sig, ms, profile, ManagementSettings(), risk_pct=0.01)
+    assert "LONG" in opened.stoat_content
+    assert len(opened.stoat_embeds) == 1
+    emb = opened.stoat_embeds[0]
+    assert emb["colour"] == "#00D68F"
+    assert "type" not in emb
+    assert "^(" not in emb["description"]
+    assert "|---" not in emb["description"]
+    assert "TRD-STOAT1" in emb["description"]
+
+    dec = ManagementDecision(
+        action=ManagementAction.MOVE_TO_BREAKEVEN,
+        reason="breakeven_protection",
+        confidence=0.85,
+        risk_state="NORMAL",
+        target_stage=TradeStage.PROFITABLE,
+        new_stop_price=1655.08,
+        timestamp=now,
+    )
+    ev = ManagementEvent(
+        event_id="ev-stoat-1",
+        trade_id=pos.trade_id,
+        timestamp=now,
+        stage_before=TradeStage.ENTERED,
+        stage_after=TradeStage.PROFITABLE,
+        decision=dec,
+        current_price=1670.00,
+        unrealized_pnl=52.0,
+        unrealized_r=0.52,
+        mfe_r=0.60,
+        mae_r=-0.05,
+    )
+    mgmt = build_management_comment_bundle(pos, ev, ms, profile, prev_stop=1622.00)
+    assert "BREAKEVEN SECURED" in mgmt.stoat_content
+    assert mgmt.stoat_embeds[0]["colour"] == mgmt.slack_color == "#10B981"
+
+    warn = build_position_warning_comment_bundle(
+        pos,
+        ms,
+        profile,
+        warning_kind="DRAWDOWN_WARNING",
+        headline="⚠️ RISK WARNING · DRAWDOWN",
+        note="Drawdown check",
+    )
+    warn_text = (warn.stoat_content + "\n" + str(warn.stoat_embeds)).lower()
+    for forbidden in ("stop loss", "closed", "stop hit"):
+        assert forbidden not in warn_text
+
+    ct = ClosedTrade(
+        trade_id=pos.trade_id,
+        timestamp=now,
+        closed_at=now,
+        symbol="R_100",
+        direction=TradeDirection.BUY,
+        entry=1653.50,
+        initial_risk=100.0,
+        initial_stop=1622.00,
+        final_stop=1700.00,
+        exit=1700.00,
+        exit_reason=ExitReason.TRAILING_STOP,
+        duration_sec=1200.0,
+        bars_held=4,
+        pnl=147.6,
+        r_multiple=1.48,
+        mfe=1.70,
+        mae=-0.05,
+        highest_profit=170.0,
+        lowest_drawdown=-5.0,
+        squeeze_state_at_entry="SQUEEZE_OFF",
+        squeeze_state_at_exit="SQUEEZE_OFF",
+        momentum_at_entry=7.16,
+        momentum_at_exit=2.10,
+        policy=ManagementPolicy.DYNAMIC_MANAGEMENT,
+    )
+    closed_b = build_trade_closed_comment_bundle(ct, ms, profile)
+    assert "WIN · +1.48R" in closed_b.stoat_content
+    assert closed_b.stoat_embeds[0]["colour"] == "#F5B700"
+
+    cleaned = sanitize_public_text("Leaked webhook https://api.stoat.chat/webhooks/01ABC/secretTok123 here")
+    assert "secretTok123" not in cleaned
+    assert "[REDACTED]" in cleaned
+
+
+@pytest.mark.asyncio
+async def test_stoat_notifier_delivery_fallback_retry_and_router(monkeypatch, tmp_path) -> None:
+    from bot.config.settings import load_settings
+    from bot.notifications.stoat import StoatNotifier
+
+    calls: list[dict] = []
+    responses: list[tuple[int, dict, dict]] = [
+        (200, {"_id": "01MSG_WH_1"}, {}),
+        (500, {"type": "InternalError"}, {}),
+        (200, {"_id": "01MSG_BOT_FALLBACK"}, {}),
+        (429, {"retry_after": 1}, {"Retry-After": "0.01"}),
+        (200, {"_id": "01MSG_RETRY_OK"}, {}),
+    ]
+
+    class _FakeResp:
+        def __init__(self, status: int, data: dict, headers: dict) -> None:
+            self.status = status
+            self._data = data
+            self.headers = headers
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def text(self) -> str:
+            import json
+
+            return json.dumps(self._data)
+
+    class _FakeSession:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            calls.append({"url": url, "headers": headers or {}, "json": json})
+            st, data, hdrs = responses.pop(0)
+            return _FakeResp(st, data, hdrs)
+
+    monkeypatch.setattr("bot.notifications.stoat.aiohttp.ClientSession", _FakeSession)
+
+    cfg = NotificationSettings(
+        stoat_enabled=True,
+        stoat_bot_token="bot_secret_tok",
+        stoat_channel="01CH_DEFAULT",
+        stoat_channel_webhooks_json='{"volatility-indices": "https://api.stoat.chat/webhooks/wh1/tok1"}',
+        stoat_delivery_mode="webhook_first",
+        stoat_alert_mention="@everyone",
+        reddit_outbox_dir=str(tmp_path / "reddit"),
+    )
+    assert cfg.stoat_channel_webhooks["volatility-indices"] == "https://api.stoat.chat/webhooks/wh1/tok1"
+
+    notifier = StoatNotifier(cfg)
+    r1 = await notifier.send(
+        "Opening signal",
+        channel="01CH_VOL",
+        channel_key="volatility-indices",
+        embeds=[{"title": "LONG R_100", "description": "desc", "colour": "#00D68F"}],
+    )
+    assert r1.ok is True
+    assert r1.via == "webhook"
+    assert r1.message_id == "01MSG_WH_1"
+    assert calls[-1]["url"] == "https://api.stoat.chat/webhooks/wh1/tok1"
+
+    # Webhook fails 500 -> automatically falls back to bot API with reply_to_id
+    r2 = await notifier.send(
+        "Update signal",
+        channel="01CH_VOL",
+        channel_key="volatility-indices",
+        reply_to_id="01MSG_WH_1",
+    )
+    assert r2.ok is True
+    assert r2.via == "bot"
+    assert r2.message_id == "01MSG_BOT_FALLBACK"
+    assert calls[-1]["url"] == "https://api.stoat.chat/channels/01CH_VOL/messages"
+    assert calls[-1]["headers"]["X-Bot-Token"] == "bot_secret_tok"
+    assert calls[-1]["json"]["replies"] == [{"id": "01MSG_WH_1", "mention": False}]
+
+    # 429 retry via bot_only
+    cfg_bot = cfg.model_copy(update={"stoat_delivery_mode": "bot_only"})
+    r3 = await StoatNotifier(cfg_bot).send("Retry test", channel="01CH_VOL")
+    assert r3.ok is True
+    assert r3.message_id == "01MSG_RETRY_OK"
+
+    # Disabled notifier still records sent_messages cleanly
+    disabled_res = await StoatNotifier(NotificationSettings(stoat_enabled=False)).send("offline", channel="01CH")
+    assert disabled_res.ok is False
+    assert disabled_res.error == "stoat_disabled"
+
+    # Router dual delivery + WARNING mention
+    router = NotificationRouter(
+        NotificationSettings(
+            slack_enabled=False,
+            stoat_enabled=False,
+            reddit_enabled=False,
+            reddit_outbox_dir=str(tmp_path / "reddit"),
+            stoat_alert_mention="@here",
+        )
+    )
+    await router.notify_trade_comment(
+        dedupe_key="stoat-warn-1",
+        trade_id="TRD-1",
+        priority=AlertPriority.WARNING,
+        channel="C1",
+        thread_ts="1.1",
+        slack_text="warn",
+        stoat_channel="01CH_VOL",
+        stoat_channel_key="volatility-indices",
+        stoat_reply_to_id="01MSG_WH_1",
+        stoat_content="⚠️ RISK WARNING",
+        reddit_post_id=None,
+        reddit_comment_body="warn",
+    )
+    assert router.stoat.sent_messages[-1]["content"].startswith("@here ")
+    assert router.stoat.sent_messages[-1]["reply_to_id"] == "01MSG_WH_1"
+
+    await router.notify_trade_comment(
+        dedupe_key="stoat-notice-1",
+        trade_id="TRD-1",
+        priority=AlertPriority.NOTICE,
+        channel="C1",
+        thread_ts="1.1",
+        slack_text="notice",
+        stoat_channel="01CH_VOL",
+        stoat_content="🛡️ BREAKEVEN",
+        reddit_post_id=None,
+        reddit_comment_body="notice",
+    )
+    assert not router.stoat.sent_messages[-1]["content"].startswith("@here ")
+
+    # Malformed stoat_channel_webhooks_json raises ValueError
+    with pytest.raises(ValueError):
+        NotificationSettings(stoat_channel_webhooks_json="{bad json")
+
+    # Config version hashing redacts Stoat secrets
+    monkeypatch.setenv("STOAT_BOT_TOKEN", "secret_a")
+    monkeypatch.setenv("STOAT_CHANNEL_WEBHOOKS_JSON", '{"trading":"https://api.stoat.chat/webhooks/a/b"}')
+    s1 = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
+    monkeypatch.setenv("STOAT_BOT_TOKEN", "secret_b")
+    monkeypatch.setenv("STOAT_CHANNEL_WEBHOOKS_JSON", '{"trading":"https://api.stoat.chat/webhooks/c/d"}')
+    s2 = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
+    assert s1.config_version == s2.config_version

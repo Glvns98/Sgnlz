@@ -11,7 +11,7 @@ deriv:
   ping_interval_sec: 25.0
   reconnect_base_sec: 2.0
   reconnect_max_sec: 60.0
-  max_requests_per_sec: 8.0
+  max_requests_per_sec: 3.0
   history_candles: 120
   contract_type: MULTIPLIER
 
@@ -81,6 +81,15 @@ notifications:
   slack_bot_token: ${SLACK_BOT_TOKEN}
   slack_channel: C09C9FGM8QY
   slack_webhook_url: ${SLACK_WEBHOOK_URL}
+  stoat_enabled: true
+  stoat_api_base_url: https://api.stoat.chat
+  stoat_bot_token: ${STOAT_BOT_TOKEN}
+  stoat_channel: 01M9TZ987VTR9DNK3P2K50K8HT
+  stoat_webhook_url: ${STOAT_WEBHOOK_URL}
+  stoat_channel_webhooks_json: ${STOAT_CHANNEL_WEBHOOKS_JSON}
+  stoat_delivery_mode: webhook_first
+  min_stoat_priority: NOTICE
+  stoat_alert_mention: ${STOAT_ALERT_MENTION}
   reddit_enabled: true
   reddit_subreddit: ${REDDIT_SUBREDDIT}
   reddit_client_id: ${REDDIT_CLIENT_ID}

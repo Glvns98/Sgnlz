@@ -32,7 +32,7 @@ from bot.core.models import (
 )
 from bot.dashboard.terminal import DashboardState, TerminalDashboard
 from bot.deriv.account import AccountMonitor
-from bot.deriv.client import DerivAPIClient
+from bot.deriv.client import DerivAPIClient, DerivAPIError
 from bot.deriv.discovery import discover_active_symbols
 from bot.deriv.execution import ExecutionEngine
 from bot.deriv.market_data import MarketDataEngine
@@ -47,6 +47,7 @@ from bot.notifications.formatter import (
 from bot.notifications.reddit import RedditPublisher
 from bot.notifications.router import NotificationRouter
 from bot.notifications.slack import SlackNotifier
+from bot.notifications.stoat import StoatNotifier
 from bot.risk.risk_manager import RiskManager
 from bot.storage.database import SQLiteStorageEngine
 from bot.strategy.early_trend_signals import EarlyTrendSignalEngine
@@ -72,6 +73,10 @@ class EngineOrchestrator:
                     "notifications": {
                         "slack_bot_token",
                         "slack_webhook_url",
+                        "stoat_bot_token",
+                        "stoat_webhook_url",
+                        "stoat_channel_webhooks",
+                        "stoat_channel_webhooks_json",
                         "reddit_client_secret",
                         "reddit_password",
                     },
@@ -110,6 +115,9 @@ class EngineOrchestrator:
         self._signals_published: int = 0
         self._poll_sweeps: int = 0
         self._provisional_seen_epoch: dict[str, int] = {}
+        self._sweep_cursor: int = 0
+        self._symbol_backoff_until: dict[str, float] = {}
+        self._last_rate_limit_warn: float = 0.0
 
     @property
     def is_balance_free_signal_mode(self) -> bool:
@@ -207,18 +215,34 @@ class EngineOrchestrator:
             self.settings.enabled_symbols(),
             key=lambda p: (0 if p.exchange_is_open else 1, p.submarket, p.symbol),
         )
+        hydrated_n = 0
+        skipped_n = 0
         for profile in ordered_profiles:
             tf = self.settings.resolved_timeframe_for(profile)
-            try:
-                hist = await self.market_data.bootstrap_history(
-                    profile.symbol, tf, count=self.settings.deriv.history_candles
-                )
-                for candle in hist:
-                    st = self.analyzers[profile.symbol].update(candle)
-                    if st is not None:
-                        self.market_states[profile.symbol] = st
-            except Exception as exc:
+            for attempt in range(2):
+                try:
+                    hist = await self.market_data.bootstrap_history(
+                        profile.symbol, tf, count=self.settings.deriv.history_candles
+                    )
+                    for candle in hist:
+                        st = self.analyzers[profile.symbol].update(candle)
+                        if st is not None:
+                            self.market_states[profile.symbol] = st
+                    hydrated_n += 1
+                    break
+                except DerivAPIError as exc:
+                    if self._is_rate_limit_error(exc) and attempt == 0:
+                        logger.warning("Deriv rate limit during hydration on %s; pausing 3s", profile.symbol)
+                        await asyncio.sleep(3.0)
+                        continue
+                    skipped_n += 1
                     logger.debug("Skipping hydration for %s (%ds): %s", profile.symbol, tf, exc)
+                    break
+                except Exception as exc:
+                    skipped_n += 1
+                    logger.debug("Skipping hydration for %s (%ds): %s", profile.symbol, tf, exc)
+                    break
+        logger.info("Hydrated %d/%d symbols (skipped=%d)", hydrated_n, len(ordered_profiles), skipped_n)
 
         # Backfill rich parent cards for restored positions if missing thread_ts
         for profile in ordered_profiles:
@@ -284,10 +308,21 @@ class EngineOrchestrator:
             pulse_reddit = RedditPublisher.build_market_pulse_post(
                 self.market_states, symbols_cfg=self.settings.symbols
             )
+            stoat_pulse_text, stoat_pulse_embeds = StoatNotifier.format_market_pulse(
+                self.settings.mode.value,
+                self.market_states,
+                self.open_positions,
+                self._current_risk_state(),
+                symbols_cfg=self.settings.symbols,
+            )
             await self.notifier.notify(
                 dedupe_key="startup:market_pulse",
                 priority=AlertPriority.NOTICE,
                 slack_text=pulse_text,
+                stoat_text=stoat_pulse_text,
+                stoat_embeds=stoat_pulse_embeds,
+                stoat_channel=self.settings.notifications.stoat_channel,
+                stoat_channel_key="trading",
                 reddit_post=pulse_reddit,
             )
 
@@ -468,12 +503,17 @@ class EngineOrchestrator:
             symbol_history_trades=history,
         )
         target_channel = profile.slack_channel or self.settings.notifications.slack_channel
-        slack_res, reddit_res = await self.notifier.notify_trade_opened(
+        stoat_target_channel = profile.stoat_channel or self.settings.notifications.stoat_channel
+        slack_res, reddit_res, stoat_res = await self.notifier.notify_trade_opened(
             trade_id=pos.trade_id,
             channel=target_channel,
             slack_text=bundle.slack_text,
             slack_blocks=bundle.slack_blocks,
             slack_color=bundle.slack_color,
+            stoat_channel=stoat_target_channel,
+            stoat_channel_key=profile.stoat_channel_key,
+            stoat_content=bundle.stoat_content,
+            stoat_embeds=bundle.stoat_embeds,
             reddit_title=bundle.title,
             reddit_body=bundle.reddit_markdown,
             reddit_flair=profile.reddit_flair,
@@ -482,6 +522,12 @@ class EngineOrchestrator:
             pos.metadata["slack_channel"] = slack_res.channel
         if slack_res.ts:
             pos.metadata["slack_thread_ts"] = slack_res.ts
+        if stoat_res.channel:
+            pos.metadata["stoat_channel"] = stoat_res.channel
+        if profile.stoat_channel_key:
+            pos.metadata["stoat_channel_key"] = profile.stoat_channel_key
+        if stoat_res.message_id:
+            pos.metadata["stoat_message_id"] = stoat_res.message_id
         if reddit_res.post_id:
             pos.metadata["reddit_post_id"] = reddit_res.post_id
         self.storage.upsert_position(pos)
@@ -551,6 +597,11 @@ class EngineOrchestrator:
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
             slack_color=comment_bundle.slack_color,
+            stoat_channel=pos.metadata.get("stoat_channel") or profile.stoat_channel,
+            stoat_channel_key=pos.metadata.get("stoat_channel_key") or profile.stoat_channel_key,
+            stoat_reply_to_id=pos.metadata.get("stoat_message_id"),
+            stoat_content=comment_bundle.stoat_content,
+            stoat_embeds=comment_bundle.stoat_embeds,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=decision.action.value.lower(),
@@ -613,6 +664,11 @@ class EngineOrchestrator:
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
             slack_color=comment_bundle.slack_color,
+            stoat_channel=pos.metadata.get("stoat_channel") or profile.stoat_channel,
+            stoat_channel_key=pos.metadata.get("stoat_channel_key") or profile.stoat_channel_key,
+            stoat_reply_to_id=pos.metadata.get("stoat_message_id"),
+            stoat_content=comment_bundle.stoat_content,
+            stoat_embeds=comment_bundle.stoat_embeds,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=label,
@@ -699,6 +755,11 @@ class EngineOrchestrator:
             slack_text=comment_bundle.slack_text,
             slack_blocks=comment_bundle.slack_blocks,
             slack_color=comment_bundle.slack_color,
+            stoat_channel=pos.metadata.get("stoat_channel") or profile.stoat_channel,
+            stoat_channel_key=pos.metadata.get("stoat_channel_key") or profile.stoat_channel_key,
+            stoat_reply_to_id=pos.metadata.get("stoat_message_id"),
+            stoat_content=comment_bundle.stoat_content,
+            stoat_embeds=comment_bundle.stoat_embeds,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=comment_bundle.reddit_markdown,
             label=label,
@@ -813,6 +874,11 @@ class EngineOrchestrator:
             slack_text=close_bundle.slack_text,
             slack_blocks=close_bundle.slack_blocks,
             slack_color=close_bundle.slack_color,
+            stoat_channel=pos.metadata.get("stoat_channel") or profile.stoat_channel,
+            stoat_channel_key=pos.metadata.get("stoat_channel_key") or profile.stoat_channel_key,
+            stoat_reply_to_id=pos.metadata.get("stoat_message_id"),
+            stoat_content=close_bundle.stoat_content,
+            stoat_embeds=close_bundle.stoat_embeds,
             reddit_post_id=pos.metadata.get("reddit_post_id"),
             reddit_comment_body=close_bundle.reddit_markdown,
             label="closed",
@@ -823,10 +889,17 @@ class EngineOrchestrator:
             risk_state = self._current_risk_state()
             if not risk_state.entries_allowed:
                 self.storage.record_risk_event(risk_state, "circuit_breaker", ",".join(risk_state.reasons))
+                stoat_risk_text, stoat_risk_embeds = StoatNotifier.format_risk_alert(
+                    risk_state, self.settings.risk.max_daily_loss
+                )
                 await self.notifier.notify(
                     dedupe_key=f"risk:{risk_state.level.value}",
                     priority=AlertPriority.CRITICAL,
                     slack_text=SlackNotifier.format_risk_alert(risk_state, self.settings.risk.max_daily_loss),
+                    stoat_text=stoat_risk_text,
+                    stoat_embeds=stoat_risk_embeds,
+                    stoat_channel=self.settings.notifications.stoat_channel,
+                    stoat_channel_key="trading",
                 )
 
     def _current_risk_state(self) -> RiskState:
@@ -915,6 +988,7 @@ class EngineOrchestrator:
             symbol_history_trades=history,
         )
         target_channel = profile.slack_channel or self.settings.notifications.slack_channel
+        stoat_target_channel = profile.stoat_channel or self.settings.notifications.stoat_channel
         slack_text = f"⚡ *SIGNAL WATCH* · {bundle.slack_text}"
         await self.notifier.notify_trade_opened(
             trade_id=preview_pos.trade_id,
@@ -922,10 +996,37 @@ class EngineOrchestrator:
             slack_text=slack_text,
             slack_blocks=bundle.slack_blocks,
             slack_color=bundle.slack_color,
+            stoat_channel=stoat_target_channel,
+            stoat_channel_key=profile.stoat_channel_key,
+            stoat_content=f"⚡ **SIGNAL WATCH** · {bundle.stoat_content}",
+            stoat_embeds=bundle.stoat_embeds,
             reddit_title=f"[SIGNAL WATCH] {bundle.title}",
             reddit_body=f"⚡ *Signal Watch · Exposure cap active*\n\n{bundle.reddit_markdown}",
             reddit_flair=profile.reddit_flair,
         )
+
+    @staticmethod
+    def _is_rate_limit_error(exc: Exception) -> bool:
+        if not isinstance(exc, DerivAPIError):
+            return False
+        return "ratelimit" in exc.code.lower() or "rate limit" in exc.message.lower()
+
+    def _ordered_poll_profiles(self, open_syms: set[str]) -> list[SymbolProfile]:
+        """Prioritize open positions first, then round-robin all open scan symbols so none starve."""
+        enabled = self.settings.enabled_symbols()
+        active_open = sorted(
+            (p for p in enabled if p.symbol in open_syms),
+            key=lambda p: p.symbol,
+        )
+        scan_pool = sorted(
+            (p for p in enabled if p.symbol not in open_syms and p.exchange_is_open),
+            key=lambda p: p.symbol,
+        )
+        if not scan_pool:
+            return active_open
+        offset = self._sweep_cursor % len(scan_pool)
+        rotated = scan_pool[offset:] + scan_pool[:offset]
+        return active_open + rotated
 
     async def _poll_sweep_loop(self) -> None:
         """Periodically poll all active Deriv symbols for newly closed candles without repainting."""
@@ -967,35 +1068,65 @@ class EngineOrchestrator:
 
                 now_epoch = int(datetime.now(UTC).timestamp())
                 open_syms = {p.symbol for p in self.open_positions}
-                profiles = sorted(
-                    self.settings.enabled_symbols(),
-                    key=lambda p: (0 if p.symbol in open_syms else 1, 0 if p.exchange_is_open else 1, p.symbol),
-                )
+                profiles = self._ordered_poll_profiles(open_syms)
 
                 for profile in profiles:
-                    if self._stop_event.is_set():
+                    if self._stop_event.is_set() or not self.client.is_connected:
                         break
-                    if not profile.exchange_is_open and profile.symbol not in open_syms:
+                    is_open_pos = profile.symbol in open_syms
+                    if not profile.exchange_is_open and not is_open_pos:
+                        continue
+                    now_poll_mono = time.monotonic()
+                    if not is_open_pos and now_poll_mono < self._symbol_backoff_until.get(profile.symbol, 0.0):
+                        self._sweep_cursor += 1
                         continue
                     tf = self.settings.resolved_timeframe_for(profile)
                     last_ep = self.market_data.last_closed_epoch(profile.symbol, tf)
                     want_provisional = (
                         profile.exchange_is_open
-                        and profile.symbol not in open_syms
+                        and not is_open_pos
                         and isinstance(self.signal_engine, EarlyTrendSignalEngine)
                         and self.settings.signal_engine.enable_provisional_intrabar
                     )
                     bar_rolled = last_ep is None or (now_epoch // tf) > (last_ep // tf)
-                    if not (bar_rolled or profile.symbol in open_syms or want_provisional):
+                    if not (bar_rolled or is_open_pos or want_provisional):
+                        if not is_open_pos:
+                            self._sweep_cursor += 1
                         continue
+
+                    if not is_open_pos:
+                        self._sweep_cursor += 1
 
                     try:
                         new_candles, forming_bar = await self.market_data.poll_candles_and_forming(
                             profile.symbol, tf, count=5
                         )
+                        self._symbol_backoff_until.pop(profile.symbol, None)
                         for c in new_candles:
                             await self.on_closed_candle(c)
                         ran_closed = bool(new_candles)
+                    except DerivAPIError as exc:
+                        if self._is_rate_limit_error(exc):
+                            if (time.monotonic() - self._last_rate_limit_warn) >= 30.0:
+                                self._last_rate_limit_warn = time.monotonic()
+                                logger.warning(
+                                    "Deriv rate limit hit on %s (%s); pausing 4s and yielding sweep",
+                                    profile.symbol,
+                                    exc.code,
+                                )
+                            await asyncio.sleep(4.0)
+                            break
+                        self._symbol_backoff_until[profile.symbol] = time.monotonic() + 300.0
+                        logger.warning(
+                            "Backing off %s for 300s after DerivAPIError(%s): %s",
+                            profile.symbol,
+                            exc.code,
+                            exc.message,
+                        )
+                        continue
+                    except ConnectionError as exc:
+                        logger.debug("Sweep paused on connection loss (%s): %s", profile.symbol, exc)
+                        break
                     except Exception as exc:
                         logger.debug("Poll error for %s (%ds): %s", profile.symbol, tf, exc)
                         continue

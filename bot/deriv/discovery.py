@@ -78,6 +78,8 @@ def normalize_symbol_description(symbol: str, raw_name: str = "") -> str:
 class SubmarketRouting:
     group_name: str
     slack_channel: str
+    stoat_channel: str
+    stoat_channel_key: str
     reddit_flair: str
     primary_timeframe: int
     higher_timeframe: int | None
@@ -93,6 +95,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "random_index": SubmarketRouting(
         group_name="Volatility Indices",
         slack_channel="C0CJWBD99QD",
+        stoat_channel="01M9TZ98SDBGMDTWPGQX6BQXJ8",
+        stoat_channel_key="volatility-indices",
         reddit_flair="📈 #volatility-indices",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -106,6 +110,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "crash_index": SubmarketRouting(
         group_name="Crash & Boom",
         slack_channel="C0CJWBE5E2Z",
+        stoat_channel="01M9TZ99HHXRDAN6HPEZAT3D1E",
+        stoat_channel_key="crash-boom",
         reddit_flair="💥 #crash-boom",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -119,6 +125,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "step_index": SubmarketRouting(
         group_name="Step Indices",
         slack_channel="C0CJWBERH4M",
+        stoat_channel="01M9TZ9HBG6W6WR1JR7AMK7Y1E",
+        stoat_channel_key="step-indices",
         reddit_flair="🪜 #step-indices",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -132,6 +140,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "jump_index": SubmarketRouting(
         group_name="Jump Indices",
         slack_channel="C0CK3GTA76V",
+        stoat_channel="01M9TZ9HW9NCA8R8SJVP0BJA1H",
+        stoat_channel_key="jump-indices",
         reddit_flair="🦘 #jump-indices",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -145,6 +155,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "range_index": SubmarketRouting(
         group_name="Range Break",
         slack_channel="C0CKW1NCZR6",
+        stoat_channel="01M9TZ9JCMBQD24BFEMC5JEWH4",
+        stoat_channel_key="range-break",
         reddit_flair="📦 #range-break",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -158,6 +170,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "range_break": SubmarketRouting(
         group_name="Range Break",
         slack_channel="C0CKW1NCZR6",
+        stoat_channel="01M9TZ9JCMBQD24BFEMC5JEWH4",
+        stoat_channel_key="range-break",
         reddit_flair="📦 #range-break",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -171,6 +185,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "random_daily": SubmarketRouting(
         group_name="Daily Reset",
         slack_channel="C0CJWBH79RT",
+        stoat_channel="01M9TZ9JY2TTCKG0ZK283F96SH",
+        stoat_channel_key="daily-reset",
         reddit_flair="🔄 #daily-reset",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -184,6 +200,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "forex_basket": SubmarketRouting(
         group_name="FX Baskets",
         slack_channel="C0CJZM5LS4E",
+        stoat_channel="01M9TZ9VZ1EGFNJ2BA7CCPTG1D",
+        stoat_channel_key="fx-baskets",
         reddit_flair="🧺 #fx-baskets",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -197,6 +215,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "commodity_basket": SubmarketRouting(
         group_name="Metals & Commodities",
         slack_channel="C0CK5BEUT1S",
+        stoat_channel="01M9TZ9WFR172E2VWE849BCMBJ",
+        stoat_channel_key="metals",
         reddit_flair="🥇 #metals",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -210,6 +230,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "metals": SubmarketRouting(
         group_name="Metals & Commodities",
         slack_channel="C0CK5BEUT1S",
+        stoat_channel="01M9TZ9WFR172E2VWE849BCMBJ",
+        stoat_channel_key="metals",
         reddit_flair="🥇 #metals",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -223,6 +245,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "energy": SubmarketRouting(
         group_name="Metals & Commodities",
         slack_channel="C0CK5BEUT1S",
+        stoat_channel="01M9TZ9WFR172E2VWE849BCMBJ",
+        stoat_channel_key="metals",
         reddit_flair="🥇 #metals",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -236,6 +260,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "major_pairs": SubmarketRouting(
         group_name="Forex Majors",
         slack_channel="C0CJWBHVAMT",
+        stoat_channel="01M9TZ9KF089M4DACRPJNT3ZTJ",
+        stoat_channel_key="forex-majors",
         reddit_flair="💱 #forex-majors",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -249,6 +275,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "minor_pairs": SubmarketRouting(
         group_name="Forex Minors",
         slack_channel="C0CKW1QGPEU",
+        stoat_channel="01M9TZ9VEH0VV67R7T7A5YG5VK",
+        stoat_channel_key="forex-minors",
         reddit_flair="🌐 #forex-minors",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -262,6 +290,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "non_stable_coin": SubmarketRouting(
         group_name="Crypto",
         slack_channel="C0CK3GYBY7K",
+        stoat_channel="01M9TZ9X4BZX0DEB7EZ6DQ0BSC",
+        stoat_channel_key="crypto-signals",
         reddit_flair="₿ #crypto-signals",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -275,6 +305,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "americas_OTC": SubmarketRouting(
         group_name="Stock Indices",
         slack_channel="C0CK1ERLNNN",
+        stoat_channel="01M9TZ9YP15PXZ3V9MKGQ9CKBM",
+        stoat_channel_key="stock-indices",
         reddit_flair="📊 #stock-indices",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -288,6 +320,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "asia_oceania_OTC": SubmarketRouting(
         group_name="Stock Indices",
         slack_channel="C0CK1ERLNNN",
+        stoat_channel="01M9TZ9YP15PXZ3V9MKGQ9CKBM",
+        stoat_channel_key="stock-indices",
         reddit_flair="📊 #stock-indices",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -301,6 +335,8 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
     "europe_OTC": SubmarketRouting(
         group_name="Stock Indices",
         slack_channel="C0CK1ERLNNN",
+        stoat_channel="01M9TZ9YP15PXZ3V9MKGQ9CKBM",
+        stoat_channel_key="stock-indices",
         reddit_flair="📊 #stock-indices",
         primary_timeframe=300,
         higher_timeframe=None,
@@ -324,6 +360,8 @@ _MARKET_FALLBACK_ROUTING: dict[str, SubmarketRouting] = {
 _DEFAULT_ROUTING = SubmarketRouting(
     group_name="General Markets",
     slack_channel="C09C9FGM8QY",
+    stoat_channel="01M9TZ987VTR9DNK3P2K50K8HT",
+    stoat_channel_key="trading",
     reddit_flair="🌐 #trading · Pulse & EOD",
     primary_timeframe=300,
     higher_timeframe=None,
@@ -335,11 +373,35 @@ _DEFAULT_ROUTING = SubmarketRouting(
     slippage_bps=1.5,
 )
 
+SLACK_TO_STOAT_ROUTING: dict[str, tuple[str, str]] = {
+    "C09C9FGM8QY": ("01M9TZ987VTR9DNK3P2K50K8HT", "trading"),
+    "C0CJWBD99QD": ("01M9TZ98SDBGMDTWPGQX6BQXJ8", "volatility-indices"),
+    "C0CJWBE5E2Z": ("01M9TZ99HHXRDAN6HPEZAT3D1E", "crash-boom"),
+    "C0CJWBERH4M": ("01M9TZ9HBG6W6WR1JR7AMK7Y1E", "step-indices"),
+    "C0CK3GTA76V": ("01M9TZ9HW9NCA8R8SJVP0BJA1H", "jump-indices"),
+    "C0CKW1NCZR6": ("01M9TZ9JCMBQD24BFEMC5JEWH4", "range-break"),
+    "C0CJWBH79RT": ("01M9TZ9JY2TTCKG0ZK283F96SH", "daily-reset"),
+    "C0CJWBHVAMT": ("01M9TZ9KF089M4DACRPJNT3ZTJ", "forex-majors"),
+    "C0CKW1QGPEU": ("01M9TZ9VEH0VV67R7T7A5YG5VK", "forex-minors"),
+    "C0CJZM5LS4E": ("01M9TZ9VZ1EGFNJ2BA7CCPTG1D", "fx-baskets"),
+    "C0CK5BEUT1S": ("01M9TZ9WFR172E2VWE849BCMBJ", "metals"),
+    "C0CK3GYBY7K": ("01M9TZ9X4BZX0DEB7EZ6DQ0BSC", "crypto-signals"),
+    "C0CK1ERLNNN": ("01M9TZ9YP15PXZ3V9MKGQ9CKBM", "stock-indices"),
+}
+
 
 def routing_for(market: str, submarket: str) -> SubmarketRouting:
     if submarket in SUBMARKET_ROUTING:
         return SUBMARKET_ROUTING[submarket]
     return _MARKET_FALLBACK_ROUTING.get(market, _DEFAULT_ROUTING)
+
+
+def stoat_routing_for_profile(profile: SymbolProfile) -> tuple[str, str]:
+    """Resolve (stoat_channel_id, stoat_channel_key) for a SymbolProfile."""
+    if profile.slack_channel and profile.slack_channel in SLACK_TO_STOAT_ROUTING:
+        return SLACK_TO_STOAT_ROUTING[profile.slack_channel]
+    route = routing_for(profile.market, profile.submarket)
+    return route.stoat_channel, route.stoat_channel_key
 
 
 def parse_active_symbols(
@@ -377,6 +439,8 @@ def parse_active_symbols(
                     "submarket": submarket,
                     "exchange_is_open": is_open,
                     "slack_channel": base.slack_channel or route.slack_channel,
+                    "stoat_channel": base.stoat_channel or route.stoat_channel,
+                    "stoat_channel_key": base.stoat_channel_key or route.stoat_channel_key,
                     "reddit_flair": base.reddit_flair or route.reddit_flair,
                 }
             )
@@ -389,6 +453,8 @@ def parse_active_symbols(
                 submarket=submarket,
                 exchange_is_open=is_open,
                 slack_channel=route.slack_channel,
+                stoat_channel=route.stoat_channel,
+                stoat_channel_key=route.stoat_channel_key,
                 reddit_flair=route.reddit_flair,
                 primary_timeframe=route.primary_timeframe,
                 higher_timeframe=route.higher_timeframe,
