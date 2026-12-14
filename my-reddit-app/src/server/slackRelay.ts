@@ -1089,7 +1089,14 @@ function parsePythonScalpSignal(
   let explicitTp = NaN;
   let riskPct = 1.0;
   let sizeMult = 1.0;
+  let atrMult = '';
   let decimals = 2;
+
+  const sizeRibbonMatch = combinedPlain.match(/\bSize\s+([\d.]+)[×x]/i);
+  if (sizeRibbonMatch) {
+    const parsedSize = Number(sizeRibbonMatch[1]);
+    if (Number.isFinite(parsedSize) && parsedSize > 0) sizeMult = parsedSize;
+  }
 
   const boxPrices: Record<string, number> = {};
   for (const b of blocks) {
@@ -1110,6 +1117,8 @@ function parsePythonScalpSignal(
             if (key === 'STOP') {
               const pctM = ln.match(/([\d.]+)%/);
               if (pctM) riskPct = Number(pctM[1]) || 1.0;
+              const atrM = ln.match(/([\d.]+)[×x]\s*ATR/i);
+              if (atrM) atrMult = `${atrM[1]}× ATR`;
             }
           }
         }
@@ -1236,6 +1245,10 @@ function parsePythonScalpSignal(
   const badge = grade ? gradeBadge(grade) : '';
   const title = `${dot} ${actionLabel} · ${name} (${symbol}) · ${tfCode}${badge ? ` · ${badge}` : ''}`.slice(0, 295);
 
+  const isEarlyTrendMsg = /\b(CONFIRMED|PROVISIONAL|EARLY_IGNITION|SWEEP_REVERSAL|EXHAUSTION_TURN|PULLBACK_RESUMPTION)\b/i.test(
+    combinedPlain
+  );
+
   const card: SignalCardPostData = {
     kind: 'signal',
     signalId: signalId.slice(0, 64),
@@ -1260,13 +1273,13 @@ function parsePythonScalpSignal(
     tp1Bank: 0,
     tp2Bank: 0,
     tp3Bank: 0,
-    atrMult: '',
+    atrMult: atrMult.slice(0, 16),
     riskPct: riskDist > 0 && entry > 0 ? Number(((riskDist / entry) * 100).toFixed(2)) : riskPct,
     sizeMult,
     pipValue: 0.01,
     pipUnit: 'pts',
     regime: `⚡ ${tf} Scalp`,
-    trigger: `${tf} Squeeze Breakout`,
+    trigger: isEarlyTrendMsg ? `Early-Trend (${tf} Scalp)` : `${tf} Squeeze Breakout`,
     edge: trackSummary ? trackSummary.slice(0, 24) : `${tf} Live Track`,
     tf,
     session: 'Live Deriv',

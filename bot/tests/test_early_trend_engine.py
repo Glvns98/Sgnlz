@@ -232,15 +232,17 @@ def test_early_trend_signal_completeness_and_provisional_tagging() -> None:
     sig_warn = sig_eng.evaluate(st_warn, profile, active_position=pos_dummy)
     assert sig_warn.signal_type == SignalType.REVERSAL_WARNING
 
-    # 6. Production config loads M1 micro-scalp settings cleanly
+    # 6. Production config loads M5 empirical cohort settings cleanly
     loaded = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
     assert loaded.signal_engine.engine_type == "early_trend_v2"
-    assert loaded.signal_engine.timeframe_sec_override == 60
-    assert loaded.signal_engine.edge_threshold == 0.045
-    assert loaded.signal_engine.scalp_stop_atr_multiple == 1.25
-    assert loaded.signal_engine.scalp_take_profit_r == 1.4
-    assert loaded.signal_engine.allow_provisional_execution is True
-    assert loaded.deriv.poll_interval_sec == 5.0
+    assert loaded.signal_engine.use_cohort_models is True
+    assert loaded.signal_engine.timeframe_sec_override == 300
+    assert loaded.signal_engine.edge_threshold == 0.055
+    assert loaded.signal_engine.scalp_stop_atr_multiple is None
+    assert loaded.signal_engine.scalp_take_profit_r is None
+    assert loaded.signal_engine.allow_provisional_execution is False
+    assert loaded.deriv.history_candles == 280
+    assert loaded.deriv.poll_interval_sec == 10.0
     assert cfg.edge_threshold == 0.055
     assert MarketRegime.EXPANSION_TREND is not None
 
@@ -649,7 +651,7 @@ def test_adaptive_stop_manager_tracks_early_trend() -> None:
 
 
 def test_early_trend_confidence_calibration_passes_b_plus_floor() -> None:
-    """Both M1 (0.045) and M5 (0.055) threshold crossings must score >= 0.74 (B+) and scale monotonically."""
+    """Calibrated confidence starts at 0.66 (B) and scales monotonically to >= 0.90 (A+), honoring min_confidence."""
     profile = SymbolProfile(symbol="stpRNG", min_confidence=0.58)
     for edge_th in (0.045, 0.055):
         sig_eng = EarlyTrendSignalEngine(EarlyTrendConfig(edge_threshold=edge_th))
@@ -679,7 +681,14 @@ def test_early_trend_confidence_calibration_passes_b_plus_floor() -> None:
         )
         sig_low = sig_eng.evaluate(replace(make_market_state(symbol="stpRNG", epoch=1767225600), early_trend=snap_low), profile)
         assert sig_low.signal_type in (SignalType.NEW_OPPORTUNITY, SignalType.CONTINUATION)
-        assert sig_low.confidence >= 0.74
+        assert 0.66 <= sig_low.confidence < 0.72
+
+        # Enforcing a higher symbol min_confidence genuinely blocks marginal crossings
+        strict_eng = EarlyTrendSignalEngine(EarlyTrendConfig(edge_threshold=edge_th))
+        strict_prof = SymbolProfile(symbol="stpRNG", min_confidence=0.72)
+        sig_blocked = strict_eng.evaluate(replace(make_market_state(symbol="stpRNG", epoch=1767225600), early_trend=snap_low), strict_prof)
+        assert sig_blocked.signal_type == SignalType.NO_ACTION
+        assert "below_confidence_floor" in sig_blocked.reasons
 
         sig_eng.reset()
         snap_high = replace(snap_low, edge_long=edge_th + 0.06, pred_r6=0.40)
@@ -821,3 +830,116 @@ def test_slack_notifier_retries_on_429() -> None:
         assert fake_sess.calls == 2
 
     asyncio.run(_run())
+
+
+def test_cohort_model_routing_symmetry_and_streaming_parity() -> None:
+    """All 4 cohorts maintain vectorized-vs-streaming parity and symmetric intercepts on cohort models."""
+    from bot.indicators.early_trend import (
+        cohort_name_for_submarket,
+        early_trend_config_for_submarket,
+    )
+
+    assert cohort_name_for_submarket("americas_OTC") == "trending_real"
+    assert cohort_name_for_submarket("metals") == "metals_real"
+    assert cohort_name_for_submarket("crash_index") == "structured_synth"
+    assert cohort_name_for_submarket("major_pairs") == "pooled_real"
+
+    base = EarlyTrendConfig()
+    for sym, submarket, exp_cohort in (
+        ("OTC_NDX", "americas_OTC", "trending_real"),
+        ("frxXAUUSD", "metals", "metals_real"),
+        ("BOOM500", "crash_index", "structured_synth"),
+        ("frxEURUSD", "major_pairs", "pooled_real"),
+    ):
+        cfg = early_trend_config_for_submarket(base, submarket)
+        assert cfg.model_cohort == exp_cohort
+        if exp_cohort != "pooled_real":
+            assert cfg.b_long == cfg.b_short
+            assert cfg.ridge_b == 0.0
+
+        df = pd.read_csv(f"data/study_5m_cache/{sym}.csv").iloc[:150]
+        vec = compute_early_trend(df, cfg)
+        ind = EarlyTrendIndicator(cfg)
+        snaps = [ind.update(r.open, r.high, r.low, r.close) for r in df.itertuples()]
+        assert snaps[-1].model_cohort == exp_cohort
+        for col in ("p_long", "p_short", "edge_long", "pred_r6"):
+            s_arr = np.array([getattr(s, col) for s in snaps], dtype=np.float64)
+            v_arr = vec[col].to_numpy(dtype=np.float64)
+            assert float(np.max(np.abs(s_arr - v_arr))) < 1e-10
+
+
+def test_empirical_sl_tp_style_geometry_and_multiplier_risk_sizing() -> None:
+    """Signal geometry adapts SL/TP/RR per symbol and style, and RiskManager normalizes Deriv Multiplier stake."""
+    from bot.config.settings import RiskSettings
+    from bot.risk.risk_manager import RiskManager
+
+    loaded = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
+    rdbull = loaded.symbols["RDBULL"]
+    boom500 = loaded.symbols["BOOM500"]
+    assert rdbull.atr_stop_multiple < boom500.atr_stop_multiple
+    assert 1.25 <= rdbull.atr_stop_multiple <= 2.45
+    assert 1.25 <= boom500.scalp_take_profit_r <= 2.10
+
+    eng = EarlyTrendSignalEngine(EarlyTrendConfig(edge_threshold=0.055))
+    # SWEEP_REVERSAL tightens stop structurally & targets higher R:R than PULLBACK_RESUMPTION
+    base_et = EarlyTrendSnapshot(
+        atr=2.0,
+        kalman_vel_z=0.20,
+        kalman_acc_z=0.25,
+        roc_accel=0.20,
+        cusum_signed=0.10,
+        vol_expansion=0.05,
+        vol_delta=0.05,
+        clv_impulse=0.40,
+        struct_bos=0.0,
+        sweep_reject=0.45,
+        overextension_z=0.05,
+        ext_12=0.10,
+        ker_12=0.45,
+        causal_vr_regime=0.05,
+        causal_persistence=0.55,
+        p_long=0.56,
+        p_short=0.44,
+        edge_long=0.12,
+        prev_edge_long=0.02,
+        pred_r6=0.30,
+        exhaustion_pressure=0.10,
+        is_ready=True,
+        model_cohort="trending_real",
+    )
+    otc_prof = loaded.symbols["OTC_NDX"]
+    st_sweep = replace(
+        make_market_state(symbol="OTC_NDX", close=1000.0, high=1001.5, low=998.0, epoch=1767225600),
+        early_trend=base_et,
+    )
+    sig_sweep = eng.evaluate(st_sweep, otc_prof)
+    assert sig_sweep.metadata["entry_style"] == "SWEEP_REVERSAL"
+    assert sig_sweep.metadata["model_cohort"] == "trending_real"
+    assert 0.50 <= float(sig_sweep.metadata["size_multiplier"]) <= 1.25
+    assert sig_sweep.suggested_take_profit is not None
+
+    eng.reset()
+    pb_et = replace(base_et, sweep_reject=0.0, kalman_vel_z=0.70, overextension_z=0.10, edge_long=0.060)
+    st_pb = replace(
+        make_market_state(symbol="OTC_NDX", close=1000.0, high=1001.5, low=998.0, epoch=1767225900),
+        early_trend=pb_et,
+    )
+    sig_pb = eng.evaluate(st_pb, otc_prof)
+    assert sig_pb.metadata["entry_style"] == "PULLBACK_RESUMPTION"
+    assert float(sig_sweep.metadata["take_profit_r"]) > float(sig_pb.metadata["take_profit_r"])
+    assert float(sig_sweep.metadata["size_multiplier"]) > float(sig_pb.metadata["size_multiplier"])
+
+    # When ignore_balance=False, RiskManager sizes stake using Multiplier & stop_pct + signal size_multiplier
+    rm_bal = RiskManager(
+        RiskSettings(ignore_balance=False, account_balance=10000.0, risk_per_trade=0.01, min_stake=1.0, max_stake=2000.0)
+    )
+    rs = rm_bal.evaluate_risk_state(10000.0, [], 0.0, 0)
+    stake_sw, risk_sw = rm_bal.size_position(sig_sweep, otc_prof, 10000.0, rs)
+    stake_pb, risk_pb = rm_bal.size_position(sig_pb, otc_prof, 10000.0, rs)
+    assert stake_sw > 0.0 and risk_sw > 0.0
+    assert risk_sw > risk_pb
+
+    # Endless signal mode (ignore_balance=True) retains unit 1.0 invariant
+    rm_endless = RiskManager(RiskSettings(ignore_balance=True))
+    rs_endless = rm_endless.evaluate_risk_state(0.0, [], 0.0, 0)
+    assert rm_endless.size_position(sig_sweep, otc_prof, 0.0, rs_endless) == (1.0, 1.0)

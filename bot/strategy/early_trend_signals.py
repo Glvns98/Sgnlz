@@ -14,6 +14,13 @@ from bot.core.enums import (
 from bot.core.models import MarketStateSnapshot, Position, TradeSignal
 from bot.indicators.early_trend import EarlyTrendConfig, EarlyTrendSnapshot
 
+_STYLE_MODULATORS: dict[str, tuple[float, float]] = {
+    "PULLBACK_RESUMPTION": (0.95, 0.92),
+    "SWEEP_REVERSAL": (0.88, 1.18),
+    "EXHAUSTION_TURN": (1.04, 1.02),
+    "EARLY_IGNITION": (1.00, 1.05),
+}
+
 
 class EarlyTrendSignalEngine:
     """Emits Early-Entry, Continuation, Exhaustion/Reversal, and Provisional M5 signals."""
@@ -45,6 +52,49 @@ class EarlyTrendSignalEngine:
         spread_floor = max(state.close * rt_cost * 1.5, state.close * 0.00025)
         risk_dist = max(atr * stop_mult, spread_floor)
         return atr, risk_dist
+
+    def _compute_trade_geometry(
+        self,
+        state: MarketStateSnapshot,
+        et: EarlyTrendSnapshot,
+        symbol_cfg: SymbolProfile,
+        direction: TradeDirection,
+        entry_style: str,
+    ) -> tuple[float, float, float, float, float, float]:
+        """Compute empirical ATR/structural stop distance, reachable scalping TP R:R, and cost ratio."""
+        atr = (
+            et.atr
+            if (math.isfinite(et.atr) and et.atr > 0.0)
+            else max(state.high - state.low, state.close * 0.0005)
+        )
+        rt_cost = max(0.0, (symbol_cfg.spread_bps + symbol_cfg.slippage_bps) * 2.0) / 10000.0
+        spread_floor = max(state.close * rt_cost * 1.5, state.close * 0.00025)
+        sl_factor, tp_r_factor = _STYLE_MODULATORS.get(entry_style, (1.0, 1.0))
+
+        if self.config.scalp_stop_atr_multiple is not None:
+            stop_dist = max(atr * self.config.scalp_stop_atr_multiple, spread_floor)
+        else:
+            base_sl_mult = max(1.25, min(2.50, symbol_cfg.atr_stop_multiple * sl_factor))
+            stop_dist = max(atr * base_sl_mult, spread_floor)
+            if entry_style == "SWEEP_REVERSAL":
+                if direction == TradeDirection.BUY and state.low < state.close:
+                    struct_d = (state.close - state.low) + 0.20 * atr
+                elif direction == TradeDirection.SELL and state.high > state.close:
+                    struct_d = (state.high - state.close) + 0.20 * atr
+                else:
+                    struct_d = stop_dist
+                min_d = max(spread_floor, 0.80 * stop_dist)
+                max_d = max(min_d, 1.15 * stop_dist)
+                stop_dist = min(max(struct_d, min_d), max_d)
+
+        eff_sl_atr = stop_dist / max(atr, 1e-12)
+        if self.config.scalp_take_profit_r is not None:
+            tp_r = float(self.config.scalp_take_profit_r)
+        else:
+            tp_r = round(max(1.20, min(2.20, symbol_cfg.scalp_take_profit_r * tp_r_factor)), 2)
+
+        cost_to_risk = (state.close * rt_cost) / max(stop_dist, 1e-12)
+        return atr, stop_dist, eff_sl_atr, tp_r, cost_to_risk, rt_cost
 
     def evaluate(
         self,
@@ -196,19 +246,22 @@ class EarlyTrendSignalEngine:
             )
 
         d_sign = 1.0 if direction == TradeDirection.BUY else -1.0
+        atr, stop_dist, eff_sl_atr, tp_r, cost_to_risk, _ = self._compute_trade_geometry(
+            state, et, symbol_cfg, direction, entry_style
+        )
+
         abs_edge = abs(el)
         aligned_r6 = max(0.0, d_sign * et.pred_r6)
         excess = max(0.0, abs_edge - cfg.edge_threshold)
+        cost_penalty = 0.04 * max(0.0, cost_to_risk - 0.35)
         confidence = max(
-            0.74,
+            0.66,
             min(
                 0.96,
-                0.74 + 2.60 * excess + 0.04 * min(aligned_r6, 1.0),
+                0.66 + 3.60 * excess + 0.06 * min(aligned_r6, 1.0) - cost_penalty,
             ),
         )
-        # Preserve signal flow without legacy over-filtering while honoring extreme user thresholds
-        effective_min_conf = min(symbol_cfg.min_confidence, 0.62)
-        if confidence < effective_min_conf:
+        if confidence < symbol_cfg.min_confidence:
             return self._no_action(
                 state,
                 ("below_confidence_floor",),
@@ -216,13 +269,34 @@ class EarlyTrendSignalEngine:
                 bar_progress=bar_progress,
             )
 
-        # Clean ATR stop & small-move target geometry
-        stop_dist = risk_dist
+        # Anti-martingale conviction & cost-efficiency position sizing weight [0.50, 1.25]
+        if abs_edge >= 0.150:
+            edge_f = 1.15
+        elif abs_edge >= 0.110:
+            edge_f = 1.20
+        elif abs_edge >= 0.085:
+            edge_f = 1.10
+        elif abs_edge >= 0.065:
+            edge_f = 0.95
+        else:
+            edge_f = 0.75
+
+        if cost_to_risk <= 0.15:
+            cost_f = 1.05
+        elif cost_to_risk <= 0.30:
+            cost_f = 1.00
+        elif cost_to_risk <= 0.45:
+            cost_f = 0.85
+        else:
+            cost_f = 0.70
+
+        vol_f = 0.85 if state.volatility_ratio >= 2.2 else 1.00
+        size_multiplier = round(max(0.50, min(1.25, edge_f * cost_f * vol_f)), 2)
+
+        # Empirical ATR/structural stop & reachable scalping target geometry
         suggested_stop = state.close - stop_dist if direction == TradeDirection.BUY else state.close + stop_dist
-        suggested_tp: float | None = None
-        if cfg.scalp_take_profit_r is not None:
-            tp_dist = stop_dist * cfg.scalp_take_profit_r
-            suggested_tp = state.close + tp_dist if direction == TradeDirection.BUY else state.close - tp_dist
+        tp_dist = stop_dist * tp_r
+        suggested_tp = state.close + tp_dist if direction == TradeDirection.BUY else state.close - tp_dist
 
         status = "PROVISIONAL" if is_provisional else "CONFIRMED"
         if is_provisional:
@@ -230,6 +304,7 @@ class EarlyTrendSignalEngine:
 
         meta: dict[str, object] = {
             "engine": "early_trend_v2",
+            "model_cohort": et.model_cohort,
             "signal_status": status,
             "bar_progress": round(bar_progress, 3),
             "entry_style": entry_style,
@@ -242,9 +317,11 @@ class EarlyTrendSignalEngine:
             "kalman_vel_z": round(et.kalman_vel_z, 4),
             "overextension_z": round(et.overextension_z, 4),
             "atr": round(atr, 6),
+            "sl_atr_multiple": round(eff_sl_atr, 2),
+            "take_profit_r": round(tp_r, 2),
+            "cost_to_risk_r": round(cost_to_risk, 3),
+            "size_multiplier": size_multiplier,
         }
-        if cfg.scalp_take_profit_r is not None:
-            meta["take_profit_r"] = cfg.scalp_take_profit_r
 
         return TradeSignal(
             signal_id=self._make_id(state, sig_type, direction, status),

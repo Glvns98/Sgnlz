@@ -6,13 +6,13 @@ deriv:
   endpoint: wss://api.derivws.com/trading/v1/options/ws/public
   rest_base_url: https://api.derivws.com/trading/v1/options
   discover_all_symbols: true
-  poll_interval_sec: 5.0
+  poll_interval_sec: 10.0
   symbol_refresh_sec: 3600.0
   ping_interval_sec: 25.0
   reconnect_base_sec: 2.0
   reconnect_max_sec: 60.0
   max_requests_per_sec: 3.0
-  history_candles: 120
+  history_candles: 280
   contract_type: MULTIPLIER
 
 squeeze:
@@ -26,16 +26,17 @@ squeeze:
 
 signal_engine:
   engine_type: early_trend_v2
-  timeframe_sec_override: 60
-  edge_threshold: 0.045
-  continuation_edge_threshold: 0.030
-  exhaustion_warn_threshold: 0.60
+  use_cohort_models: true
+  timeframe_sec_override: 300
+  edge_threshold: 0.055
+  continuation_edge_threshold: 0.035
+  exhaustion_warn_threshold: 0.62
   min_signal_gap_bars: 2
-  scalp_stop_atr_multiple: 1.25
-  scalp_take_profit_r: 1.4
+  scalp_stop_atr_multiple: null
+  scalp_take_profit_r: null
   enable_provisional_intrabar: true
-  provisional_min_bar_progress: 0.25
-  allow_provisional_execution: true
+  provisional_min_bar_progress: 0.50
+  allow_provisional_execution: false
 
 risk:
   account_balance: 10000.0
@@ -56,13 +57,13 @@ risk:
 
 management:
   policy: DYNAMIC_MANAGEMENT
-  breakeven_trigger_r: 0.50
-  breakeven_buffer_r: 0.12
-  profit_lock_trigger_r: 0.85
+  breakeven_trigger_r: 0.55
+  breakeven_buffer_r: 0.10
+  profit_lock_trigger_r: 0.95
   profit_lock_floor_r: 0.45
-  strong_profit_trigger_r: 1.15
-  strong_profit_floor_r: 0.75
-  runner_trigger_r: 1.50
+  strong_profit_trigger_r: 1.25
+  strong_profit_floor_r: 0.80
+  runner_trigger_r: 1.60
   max_giveback_ratio: 0.30
   stagnation_bars: 12
   stagnation_min_r: 0.20

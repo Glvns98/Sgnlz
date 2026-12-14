@@ -98,12 +98,14 @@ class RiskManager:
         balance: float,
         risk_state: RiskState,
     ) -> tuple[float, float]:
-        """Compute risk-bounded stake and dollar risk (strictly anti-martingale)."""
+        """Compute risk-bounded, conviction-scaled stake and dollar risk (strictly anti-martingale)."""
         if self.settings.ignore_balance:
             unit_risk = round(max(self.settings.min_stake, 1.0), 2)
             return unit_risk, unit_risk
 
-        base_risk_pct = self.settings.risk_per_trade * symbol_cfg.risk_multiplier
+        raw_sig_mult = signal.metadata.get("size_multiplier", 1.0)
+        sig_size_mult = max(0.50, min(1.25, float(raw_sig_mult) if raw_sig_mult is not None else 1.0))
+        base_risk_pct = self.settings.risk_per_trade * symbol_cfg.risk_multiplier * sig_size_mult
         if self.settings.enforce_portfolio_caps and risk_state.level == RiskLevel.ELEVATED:
             base_risk_pct *= 0.50
 
@@ -117,9 +119,22 @@ class RiskManager:
         else:
             risk_amount = target_risk
 
-        stake = max(self.settings.min_stake, min(self.settings.max_stake, risk_amount))
         if risk_amount < self.settings.min_stake:
             return 0.0, 0.0
+
+        stop_pct = (
+            signal.initial_risk_distance / max(signal.entry_price, 1e-9)
+            if signal.entry_price > 0.0 and signal.initial_risk_distance > 0.0
+            else 0.0
+        )
+        if stop_pct > 0.0 and symbol_cfg.multiplier > 0.0:
+            eff_loss_frac = symbol_cfg.multiplier * stop_pct
+            denom = min(0.85, max(eff_loss_frac, 0.05))
+            stake = max(self.settings.min_stake, min(self.settings.max_stake, risk_amount / denom))
+            actual_risk = max(min(stake, 0.10), min(stake * 0.90, stake * eff_loss_frac))
+            return round(stake, 2), round(actual_risk, 2)
+
+        stake = max(self.settings.min_stake, min(self.settings.max_stake, risk_amount))
         return round(stake, 2), round(stake, 2)
 
     def check_entry_allowed(

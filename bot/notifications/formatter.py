@@ -434,6 +434,10 @@ def build_trade_opened_bundle(
     meta_pills = [f"`{tf_code}`"]
     is_et2 = signal.metadata.get("engine") == "early_trend_v2"
     sig_status = str(signal.metadata.get("signal_status", "CONFIRMED"))
+    raw_size_mult = signal.metadata.get("size_multiplier")
+    size_mult_val = float(raw_size_mult) if (is_et2 and raw_size_mult is not None) else None
+    raw_sl_atr = signal.metadata.get("sl_atr_multiple")
+    sl_atr_val = float(raw_sl_atr) if (is_et2 and raw_sl_atr is not None) else None
     if is_et2:
         prog_pct = round(float(signal.metadata.get("bar_progress", 1.0)) * 100)
         status_label = f"PROVISIONAL ({prog_pct}% FORMING {tf_code})" if sig_status == "PROVISIONAL" else f"CONFIRMED (CLOSED {tf_code})"
@@ -444,6 +448,8 @@ def build_trade_opened_bundle(
         meta_pills.append(f"**{grade_badge}** `{score}/100`")
     if rr_txt:
         meta_pills.append(f"**R:R `{rr_txt}`**")
+    if size_mult_val is not None:
+        meta_pills.append(f"**Size `{size_mult_val:.2f}×`**")
     meta_pills.append(utc_str)
 
     if targets:
@@ -459,7 +465,8 @@ def build_trade_opened_bundle(
         if label == "ENTRY":
             quote_lines.append(f"> **📍 ENTRY · `{px_str}`** · Market{suffix}")
         elif label == "STOP":
-            quote_lines.append(f"> 🛑 **STOP** · `{px_str}` · `{r_str}` ({pct_str}){suffix}")
+            sl_atr_bit = f" · {sl_atr_val:.2f}× ATR" if sl_atr_val is not None else ""
+            quote_lines.append(f"> 🛑 **STOP** · `{px_str}` · `{r_str}` ({pct_str}{sl_atr_bit}){suffix}")
         else:
             quote_lines.append(f"> 🎯 **{label}** · `{px_str}` · `{r_str}` ({pct_str}){suffix}")
 
@@ -494,6 +501,8 @@ def build_trade_opened_bundle(
         ribbon_elems.extend([_rt_text(" "), _rt_tag(f"{grade} · {score}/100", _grade_tag_color(grade), bold=True)])
     if rr_txt:
         ribbon_elems.extend([_rt_text(" "), _rt_tag(f"R:R {rr_txt}", "indigo")])
+    if size_mult_val is not None:
+        ribbon_elems.extend([_rt_text(" "), _rt_tag(f"Size {size_mult_val:.2f}×", "blue")])
     if targets:
         ribbon_elems.extend(
             [
@@ -519,12 +528,13 @@ def build_trade_opened_bundle(
                 ]
             )
         elif label == "STOP":
+            sl_atr_bit = f" · {sl_atr_val:.2f}× ATR" if sl_atr_val is not None else ""
             quote_elems.extend(
                 [
                     _rt_tag("STOP", "red", bold=True),
                     _rt_text(" "),
                     _rt_text(px_str, bold=True, code=True),
-                    _rt_text(f"  -1.0R · {pct_str}"),
+                    _rt_text(f"  -1.0R{sl_atr_bit} · {pct_str}"),
                 ]
             )
         else:
@@ -584,6 +594,8 @@ def build_trade_opened_bundle(
         gchat_sub_bits.append(f"{grade_badge} {score}/100")
     if rr_txt:
         gchat_sub_bits.append(f"R:R {rr_txt}")
+    if size_mult_val is not None:
+        gchat_sub_bits.append(f"Size {size_mult_val:.2f}×")
     gchat_sub_bits.append(utc_str)
 
     gchat_hero_widgets: list[dict[str, Any]] = [
@@ -605,7 +617,11 @@ def build_trade_opened_bundle(
                             _gchat_metric_tile(
                                 "STOP",
                                 _gchat_font(format_price(sl), _GCHAT_CRITICAL, bold=True),
-                                f"-1.0R ({_move_pct_str(sl, entry)})",
+                                (
+                                    f"-1.0R · {sl_atr_val:.2f}× ATR ({_move_pct_str(sl, entry)})"
+                                    if sl_atr_val is not None
+                                    else f"-1.0R ({_move_pct_str(sl, entry)})"
+                                ),
                                 "shield",
                             )
                         ]
@@ -648,8 +664,9 @@ def build_trade_opened_bundle(
                 f"📍 {_gchat_font(f'ENTRY · {px_str}', _GCHAT_BLUE, bold=True)} · <i>Market</i>"
             )
         elif label == "STOP":
+            sl_atr_bit = f" · {sl_atr_val:.2f}× ATR" if sl_atr_val is not None else ""
             gchat_ladder_lines.append(
-                f"🛑 {_gchat_font(f'STOP · {px_str}', _GCHAT_CRITICAL, bold=True)} · {_gchat_esc(r_str)} ({_gchat_esc(pct_str)})"
+                f"🛑 {_gchat_font(f'STOP · {px_str}', _GCHAT_CRITICAL, bold=True)} · {_gchat_esc(r_str)}{_gchat_esc(sl_atr_bit)} ({_gchat_esc(pct_str)})"
             )
         else:
             role = _TARGET_ROLE.get(label, "Target")

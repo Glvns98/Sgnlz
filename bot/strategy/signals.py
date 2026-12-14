@@ -15,7 +15,7 @@ from bot.core.enums import (
     TradeDirection,
 )
 from bot.core.models import MarketStateSnapshot, Position, TradeSignal
-from bot.indicators.early_trend import EarlyTrendConfig
+from bot.indicators.early_trend import EarlyTrendConfig, early_trend_config_for_submarket
 from bot.strategy.early_trend_signals import EarlyTrendSignalEngine
 
 
@@ -304,6 +304,19 @@ def early_trend_config_from_settings(settings: SignalEngineSettings) -> EarlyTre
         scalp_stop_atr_multiple=settings.scalp_stop_atr_multiple,
         scalp_take_profit_r=settings.scalp_take_profit_r,
     )
+
+
+def early_trend_config_for_profile(
+    settings: SignalEngineSettings,
+    profile: SymbolProfile,
+) -> EarlyTrendConfig | None:
+    """Build symbol-specific EarlyTrendConfig (applying cohort weights when enabled)."""
+    base = early_trend_config_from_settings(settings)
+    if base is None:
+        return None
+    if settings.use_cohort_models:
+        return early_trend_config_for_submarket(base, profile.submarket)
+    return base
 
 
 def build_signal_engine(settings: SignalEngineSettings) -> SignalEngine | EarlyTrendSignalEngine:

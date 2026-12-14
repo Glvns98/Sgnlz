@@ -23,7 +23,7 @@ from bot.deriv.execution import PaperBroker
 from bot.management.trade_manager import TradeManager
 from bot.risk.risk_manager import RiskManager
 from bot.strategy.market_state import MultiTimeframeAnalyzer
-from bot.strategy.signals import build_signal_engine, early_trend_config_from_settings
+from bot.strategy.signals import build_signal_engine, early_trend_config_for_profile
 
 
 @dataclass(frozen=True)
@@ -180,7 +180,6 @@ class HistoricalReplayEngine:
         risk_manager = RiskManager(self.settings.risk)
         trade_manager = TradeManager(self.settings.management)
         signal_engine = build_signal_engine(self.settings.signal_engine)
-        et_cfg = early_trend_config_from_settings(self.settings.signal_engine)
         broker = PaperBroker()
 
         analyzers: dict[str, MultiTimeframeAnalyzer] = {}
@@ -193,7 +192,7 @@ class HistoricalReplayEngine:
                     higher_tf=profile.higher_timeframe,
                     lower_tf=profile.lower_timeframe,
                     squeeze_config=self._squeeze_cfg_for(sym),
-                    early_trend_config=et_cfg,
+                    early_trend_config=early_trend_config_for_profile(self.settings.signal_engine, profile),
                 )
                 htf_accum[sym] = {}
 
@@ -335,7 +334,14 @@ class HistoricalReplayEngine:
                         momentum_at_entry=state.squeeze.val,
                         contract_id=contract_id,
                         policy=policy,
-                        metadata={"timeframe_sec": signal.timeframe_sec},
+                        metadata={
+                            "timeframe_sec": signal.timeframe_sec,
+                            "size_multiplier": signal.metadata.get("size_multiplier"),
+                            "sl_atr_multiple": signal.metadata.get("sl_atr_multiple"),
+                            "take_profit_r": signal.metadata.get("take_profit_r"),
+                            "model_cohort": signal.metadata.get("model_cohort"),
+                            "entry_style": signal.metadata.get("entry_style"),
+                        },
                     )
                     open_positions.append(pos)
 

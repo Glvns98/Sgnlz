@@ -20,7 +20,7 @@ import {
   parseSlackMessage,
   slackToMarkdown,
 } from '../src/server/slackRelay.js';
-import { selectFairSignalsForTick } from '../src/server/syncService.js';
+import { selectFairSignalsForTick, slackSignalToDto } from '../src/server/syncService.js';
 import {
   appendRedditMentions,
   buildLiveFlairText,
@@ -1644,6 +1644,62 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       expect(map['crash-boom']).toBe('C0CJWBE5E2Z');
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('parses M5 CONFIRMED early_trend_v2 Slack card with Size & ATR multiples into v2_early_trend DTO', () => {
+    const m5Msg = parseSlackMessage('stock-indices', 'C0CK1ERLNNN', {
+      ts: '1797290000.000200',
+      text: '🟢 LONG · US Tech 100 (OTC_NDX) · M5 · Entry 21,500.00 · SL 21,460.00 · TP 21,564.00 (1:1.6) · 🏆 A (84/100)',
+      attachments: [
+        {
+          color: '#00D68F',
+          blocks: [
+            { type: 'header', text: { type: 'plain_text', text: 'LONG · US Tech 100 (OTC_NDX)' } },
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'tag', text: 'LONG', color: 'green' },
+                    { type: 'tag', text: 'M5', color: 'blue' },
+                    { type: 'tag', text: 'CONFIRMED', color: 'indigo' },
+                    { type: 'tag', text: 'A · 84/100', color: 'yellow' },
+                    { type: 'tag', text: 'R:R 1:1.6', color: 'indigo' },
+                    { type: 'tag', text: 'Size 1.15×', color: 'blue' },
+                    { type: 'tag', text: 'Fixed Target', color: 'gray' },
+                  ],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    {
+                      type: 'text',
+                      text: 'TARGET 21,564.00  +1.6R · +0.30% · Fixed\nENTRY 21,500.00  Market\nSTOP 21,460.00  -1.0R · 1.99× ATR · -0.19%',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'context',
+              elements: [{ type: 'mrkdwn', text: '*Entry* › BE › Lock › Trail › Exit · #stock-indices · ID: `TRD-M5COH`' }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(m5Msg?.kind).toBe('signal');
+    if (m5Msg?.kind === 'signal') {
+      expect(m5Msg.card.tf).toBe('5m');
+      expect(m5Msg.card.sizeMult).toBeCloseTo(1.15, 2);
+      expect(m5Msg.card.atrMult).toBe('1.99× ATR');
+      const dto = slackSignalToDto(m5Msg);
+      expect(dto.timeframe).toBe('5m');
+      expect(dto.bar_seconds).toBe(300);
+      expect(dto.strategy_mode).toBe('v2_early_trend');
+      expect(dto.triggers[0]).toContain('Early-Trend (5m Scalp)');
     }
   });
 });

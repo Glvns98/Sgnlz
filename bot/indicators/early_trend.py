@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -45,6 +45,151 @@ _DEFAULT_RIDGE_W: tuple[float, ...] = (
 )
 _DEFAULT_RIDGE_B: float = 0.00202435
 
+# Directionally symmetric-intercept cohort models fitted strictly on Train split (0%-55%)
+_TRENDING_REAL_MU: tuple[float, ...] = (
+    0.00365691, 0.00036811, -0.00805760, 0.01113236, -0.07406649, 0.00008475,
+    0.02652906, -0.00072549, 0.00555253, 0.01655793, 0.03126736, 0.29893726,
+    -0.03882334, 0.42935455, -0.00037026, 0.00018529, 0.01094598, 0.00727770,
+)
+_TRENDING_REAL_SD: tuple[float, ...] = (
+    0.94926059, 0.26851088, 0.64327446, 1.20908271, 0.27688984, 0.19373739,
+    0.69872700, 0.35355821, 0.22406591, 0.87990346, 1.11841412, 0.21392888,
+    0.23661822, 0.39853844, 0.15656790, 1.76943767, 0.51819713, 0.73265619,
+)
+_TRENDING_REAL_W_LONG: tuple[float, ...] = (
+    -0.03736501, -0.01264407, 0.01246776, -0.02515541, 0.02505864, -0.01326711,
+    0.01614590, -0.03217133, -0.03143254, -0.18066685, 0.11457648, -0.00533302,
+    0.00365718, 0.01561663, -0.04158188, 0.10678168, -0.01934230, 0.03193700,
+)
+_TRENDING_REAL_B_LONG: float = -0.36570329
+_TRENDING_REAL_W_SHORT: tuple[float, ...] = (
+    -0.03758964, 0.02038861, 0.01737038, 0.04012083, 0.02890433, 0.01169807,
+    -0.02644602, -0.01268436, 0.04562810, 0.20957033, -0.09750940, -0.02358747,
+    0.03447581, -0.01680141, 0.02326044, -0.07997242, 0.04350382, -0.07170658,
+)
+_TRENDING_REAL_B_SHORT: float = -0.36570329
+_TRENDING_REAL_RIDGE_W: tuple[float, ...] = (
+    -0.02342793, -0.00778059, 0.00862290, -0.05190801, 0.00750758, -0.02406849,
+    0.05313300, -0.02209962, -0.04477268, -0.30184746, 0.20069058, -0.00160358,
+    -0.02021343, 0.01882063, -0.01777918, 0.13387580, -0.01937352, 0.06950027,
+)
+_TRENDING_REAL_RIDGE_B: float = 0.0
+
+_METALS_REAL_MU: tuple[float, ...] = (
+    -0.00572480, 0.00366434, 0.02190222, 0.02521110, -0.06666460, -0.00021119,
+    0.01089455, 0.00699644, 0.00435890, -0.02608128, -0.04909138, 0.28710820,
+    -0.11618271, 0.35096410, -0.00657961, 0.01623459, -0.00824428, 0.01360149,
+)
+_METALS_REAL_SD: tuple[float, ...] = (
+    0.89843480, 0.25338158, 0.61944064, 1.14388244, 0.27843274, 0.17701996,
+    0.72451569, 0.32808044, 0.22245115, 0.84343807, 1.07203898, 0.20468283,
+    0.22965344, 0.37822984, 0.15596772, 1.44753240, 0.44362032, 0.61233678,
+)
+_METALS_REAL_W_LONG: tuple[float, ...] = (
+    0.05120856, -0.03537312, -0.01178314, 0.00646200, -0.01143003, 0.02561396,
+    -0.07453922, -0.01183138, -0.00483717, -0.05320783, -0.01838926, 0.02757207,
+    0.05208953, -0.00169616, 0.02399980, 0.06801069, -0.03008437, 0.06043436,
+)
+_METALS_REAL_B_LONG: float = -0.35913475
+_METALS_REAL_W_SHORT: tuple[float, ...] = (
+    0.04874212, 0.02707556, 0.00248024, -0.04621638, 0.04380921, 0.01106581,
+    0.04536699, -0.01038808, 0.00005684, 0.04200154, -0.02805393, -0.02847086,
+    -0.05565808, 0.01044163, -0.00634186, -0.02125915, 0.03672547, -0.02628077,
+)
+_METALS_REAL_B_SHORT: float = -0.35913475
+_METALS_REAL_RIDGE_W: tuple[float, ...] = (
+    -0.02353827, -0.01430263, 0.01019403, 0.01138584, -0.00841911, 0.02306965,
+    -0.02775625, -0.01834629, 0.01080397, -0.11351015, 0.07770504, 0.00800855,
+    0.05008554, -0.02094349, 0.01389298, 0.07904525, -0.03072051, 0.07779344,
+)
+_METALS_REAL_RIDGE_B: float = 0.0
+
+_STRUCTURED_SYNTH_MU: tuple[float, ...] = (
+    0.00345091, -0.00019103, -0.00209470, 0.00566354, -0.10127076, 0.00005773,
+    -0.00078943, 0.00101358, -0.00116099, 0.00522037, 0.00840689, 0.30581080,
+    -0.04298003, 0.38778500, 0.00029472, 0.00420961, 0.00195352, 0.00143178,
+)
+_STRUCTURED_SYNTH_SD: tuple[float, ...] = (
+    1.06387126, 0.30149471, 0.82653991, 1.67588803, 0.35987991, 0.33149129,
+    0.80206334, 0.45707908, 0.15615979, 1.15560297, 1.50037223, 0.22840642,
+    0.19455784, 0.36254294, 0.16533084, 2.59321673, 0.63589780, 0.93969180,
+)
+_STRUCTURED_SYNTH_W_LONG: tuple[float, ...] = (
+    0.01959434, -0.01707326, -0.00832594, -0.09931605, -0.01464867, 0.00829096,
+    0.02384944, -0.01513866, -0.02255623, -0.00557282, 0.01560802, -0.00075171,
+    0.01815449, 0.01079272, 0.01307952, 0.05164246, -0.00265487, 0.05410699,
+)
+_STRUCTURED_SYNTH_B_LONG: float = -0.27860422
+_STRUCTURED_SYNTH_W_SHORT: tuple[float, ...] = (
+    0.02541175, 0.00389848, -0.00591149, 0.09613201, -0.03037251, 0.01582180,
+    -0.00620549, 0.01221255, 0.01290940, -0.00812471, -0.03491241, -0.00174159,
+    -0.01458020, 0.01891241, -0.00982551, -0.04498626, -0.01943767, -0.03755029,
+)
+_STRUCTURED_SYNTH_B_SHORT: float = -0.27860422
+_STRUCTURED_SYNTH_RIDGE_W: tuple[float, ...] = (
+    -0.04938791, -0.00123234, 0.01325770, -0.08798769, 0.01009976, -0.00196892,
+    0.01985238, -0.02202169, -0.02394207, -0.02699511, 0.11838820, -0.00256008,
+    0.02361715, -0.01108740, 0.01230097, 0.07559912, -0.04145742, 0.08457652,
+)
+_STRUCTURED_SYNTH_RIDGE_B: float = 0.0
+
+
+_COHORT_PARAMS: dict[str, dict[str, object]] = {
+    "pooled_real": {
+        "mu": _DEFAULT_MU,
+        "sd": _DEFAULT_SD,
+        "w_long": _DEFAULT_W_LONG,
+        "b_long": _DEFAULT_B_LONG,
+        "w_short": _DEFAULT_W_SHORT,
+        "b_short": _DEFAULT_B_SHORT,
+        "ridge_w": _DEFAULT_RIDGE_W,
+        "ridge_b": _DEFAULT_RIDGE_B,
+    },
+    "trending_real": {
+        "mu": _TRENDING_REAL_MU,
+        "sd": _TRENDING_REAL_SD,
+        "w_long": _TRENDING_REAL_W_LONG,
+        "b_long": _TRENDING_REAL_B_LONG,
+        "w_short": _TRENDING_REAL_W_SHORT,
+        "b_short": _TRENDING_REAL_B_SHORT,
+        "ridge_w": _TRENDING_REAL_RIDGE_W,
+        "ridge_b": _TRENDING_REAL_RIDGE_B,
+    },
+    "metals_real": {
+        "mu": _METALS_REAL_MU,
+        "sd": _METALS_REAL_SD,
+        "w_long": _METALS_REAL_W_LONG,
+        "b_long": _METALS_REAL_B_LONG,
+        "w_short": _METALS_REAL_W_SHORT,
+        "b_short": _METALS_REAL_B_SHORT,
+        "ridge_w": _METALS_REAL_RIDGE_W,
+        "ridge_b": _METALS_REAL_RIDGE_B,
+    },
+    "structured_synth": {
+        "mu": _STRUCTURED_SYNTH_MU,
+        "sd": _STRUCTURED_SYNTH_SD,
+        "w_long": _STRUCTURED_SYNTH_W_LONG,
+        "b_long": _STRUCTURED_SYNTH_B_LONG,
+        "w_short": _STRUCTURED_SYNTH_W_SHORT,
+        "b_short": _STRUCTURED_SYNTH_B_SHORT,
+        "ridge_w": _STRUCTURED_SYNTH_RIDGE_W,
+        "ridge_b": _STRUCTURED_SYNTH_RIDGE_B,
+    },
+}
+
+_SUBMARKET_TO_MODEL_COHORT: dict[str, str] = {
+    "americas_OTC": "trending_real",
+    "asia_oceania_OTC": "trending_real",
+    "europe_OTC": "trending_real",
+    "metals": "metals_real",
+    "commodity_basket": "metals_real",
+    "energy": "metals_real",
+    "crash_index": "structured_synth",
+    "random_daily": "structured_synth",
+    "range_index": "structured_synth",
+    "range_break": "structured_synth",
+}
+
 
 @dataclass(frozen=True)
 class EarlyTrendConfig:
@@ -62,6 +207,7 @@ class EarlyTrendConfig:
     min_signal_gap_bars: int = 3
     scalp_stop_atr_multiple: float | None = None
     scalp_take_profit_r: float | None = None
+    model_cohort: str = "pooled_real"
     mu: tuple[float, ...] = _DEFAULT_MU
     sd: tuple[float, ...] = _DEFAULT_SD
     w_long: tuple[float, ...] = _DEFAULT_W_LONG
@@ -70,6 +216,29 @@ class EarlyTrendConfig:
     b_short: float = _DEFAULT_B_SHORT
     ridge_w: tuple[float, ...] = _DEFAULT_RIDGE_W
     ridge_b: float = _DEFAULT_RIDGE_B
+
+
+def cohort_name_for_submarket(submarket: str) -> str:
+    """Return the calibrated EarlyTrend model cohort name for a Deriv submarket."""
+    return _SUBMARKET_TO_MODEL_COHORT.get(submarket, "pooled_real")
+
+
+def early_trend_config_for_submarket(base: EarlyTrendConfig, submarket: str) -> EarlyTrendConfig:
+    """Return an EarlyTrendConfig parameterized with the submarket's cohort weights."""
+    cohort = cohort_name_for_submarket(submarket)
+    params = _COHORT_PARAMS[cohort]
+    return replace(
+        base,
+        model_cohort=cohort,
+        mu=params["mu"],  # type: ignore[arg-type]
+        sd=params["sd"],  # type: ignore[arg-type]
+        w_long=params["w_long"],  # type: ignore[arg-type]
+        b_long=params["b_long"],  # type: ignore[arg-type]
+        w_short=params["w_short"],  # type: ignore[arg-type]
+        b_short=params["b_short"],  # type: ignore[arg-type]
+        ridge_w=params["ridge_w"],  # type: ignore[arg-type]
+        ridge_b=params["ridge_b"],  # type: ignore[arg-type]
+    )
 
 
 @dataclass(frozen=True)
@@ -98,6 +267,7 @@ class EarlyTrendSnapshot:
     pred_r6: float
     exhaustion_pressure: float
     is_ready: bool
+    model_cohort: str = "pooled_real"
     is_provisional: bool = False
     bar_progress: float = 1.0
 
@@ -584,6 +754,7 @@ class EarlyTrendIndicator:
             pred_r6=pred_r6,
             exhaustion_pressure=exh_pressure,
             is_ready=(idx >= cfg.warmup_bars),
+            model_cohort=cfg.model_cohort,
             is_provisional=is_provisional,
             bar_progress=float(bar_progress),
         )

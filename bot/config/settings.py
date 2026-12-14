@@ -48,7 +48,7 @@ class DerivSettings(BaseModel):
     reconnect_base_sec: float = Field(default=2.0, ge=0.5)
     reconnect_max_sec: float = Field(default=60.0, ge=5.0)
     max_requests_per_sec: float = Field(default=5.0, gt=0.0)
-    history_candles: int = Field(default=120, ge=60, le=5000)
+    history_candles: int = Field(default=280, ge=60, le=5000)
     contract_type: str = "MULTIPLIER"
 
     @property
@@ -71,6 +71,7 @@ class SqueezeSettings(BaseModel):
 
 class SignalEngineSettings(BaseModel):
     engine_type: Literal["legacy_squeeze", "early_trend_v2"] = "legacy_squeeze"
+    use_cohort_models: bool = True
     timeframe_sec_override: int | None = Field(default=None, ge=60)
     edge_threshold: float = Field(default=0.055, gt=0.0, le=0.50)
     continuation_edge_threshold: float = Field(default=0.035, gt=0.0, le=0.50)
@@ -222,6 +223,7 @@ class SymbolProfile(BaseModel):
     multiplier: float = Field(default=50.0, gt=0.0)
     risk_multiplier: float = Field(default=1.0, gt=0.0, le=2.0)
     atr_stop_multiple: float = Field(default=2.0, gt=0.5, le=10.0)
+    scalp_take_profit_r: float = Field(default=1.50, gt=0.3, le=10.0)
     trailing_factor: float = Field(default=1.25, gt=0.3, le=5.0)
     min_confidence: float = Field(default=0.58, ge=0.0, le=1.0)
     cooldown_bars: int = Field(default=0, ge=0)

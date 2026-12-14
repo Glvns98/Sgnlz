@@ -257,6 +257,11 @@ class ExecutionEngine:
                 "market": symbol_cfg.market,
                 "timeframe_sec": signal.timeframe_sec,
                 "signal_status": signal.metadata.get("signal_status", "CONFIRMED"),
+                "size_multiplier": signal.metadata.get("size_multiplier"),
+                "sl_atr_multiple": signal.metadata.get("sl_atr_multiple"),
+                "take_profit_r": signal.metadata.get("take_profit_r"),
+                "model_cohort": signal.metadata.get("model_cohort"),
+                "entry_style": signal.metadata.get("entry_style"),
             },
         )
         self.storage.upsert_position(position)

@@ -93,9 +93,14 @@ export function slackSignalToDto(s: ParsedSlackSignal): SignalDto {
   const is5m = /^5m$/i.test(s.card.tf);
   const isV2 = !isV3 && !is1m && !is3m && !is5m && (/^v2\b/i.test(s.card.tf) || /Strategy v2|15m/i.test(s.body));
   const is30m = isV3 && /30m/i.test(s.card.tf);
+  const isEarlyTrend =
+    is1m ||
+    is3m ||
+    /Early-Trend/i.test(s.card.trigger || '') ||
+    /CONFIRMED|PROVISIONAL|EARLY_IGNITION|SWEEP_REVERSAL|EXHAUSTION_TURN|PULLBACK_RESUMPTION|Early-Trend/i.test(s.body);
   const barSeconds = isV3 ? (is30m ? 1800 : 3600) : isV2 ? 900 : is1m ? 60 : is3m ? 180 : 300;
   const timeframe = isV3 ? (is30m ? '30m' : '1h') : isV2 ? '15m' : is1m ? '1m' : is3m ? '3m' : '5m';
-  const strategyMode = isV3 ? 'v3_regime' : isV2 ? 'v2_structure' : is1m || is3m ? 'v2_early_trend' : 'v1_squeeze';
+  const strategyMode = isV3 ? 'v3_regime' : isV2 ? 'v2_structure' : isEarlyTrend ? 'v2_early_trend' : 'v1_squeeze';
   return {
     id: s.signalId,
     published_epoch: s.publishedEpoch,
@@ -119,7 +124,7 @@ export function slackSignalToDto(s: ParsedSlackSignal): SignalDto {
             ? `Strategy v3 (${timeframe} Regime)`
             : isV2
               ? 'Strategy v2 (15m Structure)'
-              : is1m || is3m
+              : isEarlyTrend
                 ? `Early-Trend (${timeframe} Scalp)`
                 : 'Strategy v1 (5m Squeeze)',
         ],

@@ -52,7 +52,11 @@ from bot.risk.risk_manager import RiskManager
 from bot.storage.database import SQLiteStorageEngine
 from bot.strategy.early_trend_signals import EarlyTrendSignalEngine
 from bot.strategy.market_state import MultiTimeframeAnalyzer
-from bot.strategy.signals import build_signal_engine, early_trend_config_from_settings
+from bot.strategy.signals import (
+    build_signal_engine,
+    early_trend_config_for_profile,
+    early_trend_config_from_settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +146,7 @@ class EngineOrchestrator:
                 higher_tf=profile.higher_timeframe,
                 lower_tf=profile.lower_timeframe,
                 squeeze_config=sq_cfg,
-                early_trend_config=self._early_trend_cfg,
+                early_trend_config=early_trend_config_for_profile(self.settings.signal_engine, profile),
             )
         return self.analyzers[profile.symbol]
 
