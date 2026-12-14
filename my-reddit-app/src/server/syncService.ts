@@ -88,12 +88,14 @@ export function slackSignalToDto(s: ParsedSlackSignal): SignalDto {
   const r3 = risk > 0 ? Math.abs(s.tp3 - s.entry) / risk : 3.5;
   const ch = getChannelDef(s.channelName);
   const isV3 = /^v3\b/i.test(s.card.tf) || /Strategy v3/i.test(s.body);
+  const is1m = /^1m$/i.test(s.card.tf);
+  const is3m = /^3m$/i.test(s.card.tf);
   const is5m = /^5m$/i.test(s.card.tf);
-  const isV2 = !isV3 && !is5m && (/^v2\b/i.test(s.card.tf) || /Strategy v2|15m/i.test(s.body));
+  const isV2 = !isV3 && !is1m && !is3m && !is5m && (/^v2\b/i.test(s.card.tf) || /Strategy v2|15m/i.test(s.body));
   const is30m = isV3 && /30m/i.test(s.card.tf);
-  const barSeconds = isV3 ? (is30m ? 1800 : 3600) : isV2 ? 900 : 300;
-  const timeframe = isV3 ? (is30m ? '30m' : '1h') : isV2 ? '15m' : '5m';
-  const strategyMode = isV3 ? 'v3_regime' : isV2 ? 'v2_structure' : 'v1_squeeze';
+  const barSeconds = isV3 ? (is30m ? 1800 : 3600) : isV2 ? 900 : is1m ? 60 : is3m ? 180 : 300;
+  const timeframe = isV3 ? (is30m ? '30m' : '1h') : isV2 ? '15m' : is1m ? '1m' : is3m ? '3m' : '5m';
+  const strategyMode = isV3 ? 'v3_regime' : isV2 ? 'v2_structure' : is1m || is3m ? 'v2_early_trend' : 'v1_squeeze';
   return {
     id: s.signalId,
     published_epoch: s.publishedEpoch,
@@ -112,7 +114,15 @@ export function slackSignalToDto(s: ParsedSlackSignal): SignalDto {
     grade: s.grade,
     triggers: s.card.trigger
       ? [s.card.trigger]
-      : [isV3 ? `Strategy v3 (${timeframe} Regime)` : isV2 ? 'Strategy v2 (15m Structure)' : 'Strategy v1 (5m Squeeze)'],
+      : [
+          isV3
+            ? `Strategy v3 (${timeframe} Regime)`
+            : isV2
+              ? 'Strategy v2 (15m Structure)'
+              : is1m || is3m
+                ? `Early-Trend (${timeframe} Scalp)`
+                : 'Strategy v1 (5m Squeeze)',
+        ],
     candle_epoch: s.publishedEpoch - barSeconds,
     close_epoch: s.publishedEpoch,
     bar_seconds: barSeconds,
@@ -120,7 +130,7 @@ export function slackSignalToDto(s: ParsedSlackSignal): SignalDto {
     strategy_mode: strategyMode,
     edge_status: /Proven Edge/i.test(s.body) ? 'validated' : /Negative/i.test(s.body) ? 'negative' : 'unvalidated',
     net_of_costs: true,
-    valid_until: s.publishedEpoch + 1800,
+    valid_until: s.publishedEpoch + (is1m ? 300 : 1800),
     session: 'Live Deriv',
     plan: {
       entry: s.entry,

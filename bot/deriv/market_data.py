@@ -41,6 +41,66 @@ class MarketDataEngine:
     def last_closed_epoch(self, symbol: str, timeframe_sec: int) -> int | None:
         return self._last_closed_epoch.get((symbol, timeframe_sec))
 
+    async def poll_candles_and_forming(
+        self,
+        symbol: str,
+        timeframe_sec: int,
+        count: int = 5,
+    ) -> tuple[list[Candle], Candle | None]:
+        """Single-request poll returning newly closed candles AND the active forming candle."""
+        resp = await self.client.request(
+            {
+                "ticks_history": symbol,
+                "adjust_start_time": 1,
+                "count": count,
+                "end": "latest",
+                "granularity": timeframe_sec,
+                "style": "candles",
+            }
+        )
+        raw_candles = resp.get("candles", [])
+        key = (symbol, timeframe_sec)
+        buf = self._buffers.setdefault(key, deque(maxlen=self.buffer_size))
+        prev_epoch = self._last_closed_epoch.get(key, -1)
+        now_epoch = int(datetime.now(UTC).timestamp())
+        newly_closed: list[Candle] = []
+        forming: Candle | None = None
+
+        for idx, item in enumerate(raw_candles):
+            epoch = int(item["epoch"])
+            is_last = idx == len(raw_candles) - 1
+            is_closed = (not is_last) or (now_epoch >= epoch + timeframe_sec)
+            if not is_closed:
+                forming = Candle(
+                    symbol=symbol,
+                    timeframe_sec=timeframe_sec,
+                    epoch=epoch,
+                    open=float(item["open"]),
+                    high=float(item["high"]),
+                    low=float(item["low"]),
+                    close=float(item["close"]),
+                    is_closed=False,
+                )
+                continue
+            if epoch <= prev_epoch:
+                continue
+            candle = Candle(
+                symbol=symbol,
+                timeframe_sec=timeframe_sec,
+                epoch=epoch,
+                open=float(item["open"]),
+                high=float(item["high"]),
+                low=float(item["low"]),
+                close=float(item["close"]),
+                is_closed=True,
+            )
+            buf.append(candle)
+            self._last_closed_epoch[key] = epoch
+            prev_epoch = epoch
+            newly_closed.append(candle)
+
+        return newly_closed, forming
+
     async def fetch_new_closed_candles(
         self,
         symbol: str,

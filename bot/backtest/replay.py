@@ -15,6 +15,7 @@ from bot.core.enums import (
     ManagementAction,
     ManagementPolicy,
     SignalType,
+    TradeDirection,
     TradeStage,
 )
 from bot.core.models import Candle, ClosedTrade, MarketStateSnapshot, Position, TradeSignal
@@ -22,7 +23,7 @@ from bot.deriv.execution import PaperBroker
 from bot.management.trade_manager import TradeManager
 from bot.risk.risk_manager import RiskManager
 from bot.strategy.market_state import MultiTimeframeAnalyzer
-from bot.strategy.signals import SignalEngine
+from bot.strategy.signals import build_signal_engine, early_trend_config_from_settings
 
 
 @dataclass(frozen=True)
@@ -178,7 +179,8 @@ class HistoricalReplayEngine:
         """Replay interleaved symbol bars strictly chronologically with zero look-ahead."""
         risk_manager = RiskManager(self.settings.risk)
         trade_manager = TradeManager(self.settings.management)
-        signal_engine = SignalEngine()
+        signal_engine = build_signal_engine(self.settings.signal_engine)
+        et_cfg = early_trend_config_from_settings(self.settings.signal_engine)
         broker = PaperBroker()
 
         analyzers: dict[str, MultiTimeframeAnalyzer] = {}
@@ -187,10 +189,11 @@ class HistoricalReplayEngine:
             if sym in candles_by_symbol:
                 analyzers[sym] = MultiTimeframeAnalyzer(
                     symbol=sym,
-                    primary_tf=profile.primary_timeframe,
+                    primary_tf=self.settings.resolved_timeframe_for(profile),
                     higher_tf=profile.higher_timeframe,
                     lower_tf=profile.lower_timeframe,
                     squeeze_config=self._squeeze_cfg_for(sym),
+                    early_trend_config=et_cfg,
                 )
                 htf_accum[sym] = {}
 
@@ -251,6 +254,20 @@ class HistoricalReplayEngine:
                     equity_curve.append(balance)
                     continue
 
+                if (
+                    trade_manager.stop_manager.check_take_profit_hit(pos, candle.high, candle.low)
+                    and pos.take_profit is not None
+                ):
+                    exit_px = broker.execute_exit(pos, profile, pos.take_profit)
+                    closed = trade_manager.build_closed_trade(pos, exit_px, ExitReason.TAKE_PROFIT, state)
+                    closed_trades.append(closed)
+                    open_positions.remove(pos)
+                    balance += closed.pnl
+                    daily_pnl += closed.pnl
+                    consecutive_losses = 0 if closed.pnl >= 0 else consecutive_losses + 1
+                    equity_curve.append(balance)
+                    continue
+
                 risk_state = risk_manager.evaluate_risk_state(balance, open_positions, daily_pnl, consecutive_losses)
                 decision = trade_manager.evaluate(pos, state, symbol_cfg=profile, risk_level=risk_state.level.value)
                 trade_manager.apply_decision(pos, decision)
@@ -282,6 +299,19 @@ class HistoricalReplayEngine:
                 if approval.allowed and signal.direction is not None:
                     trade_counter += 1
                     contract_id, fill_price = broker.execute_entry(signal, profile, approval.stake)
+                    if signal.suggested_take_profit is not None:
+                        tp_dist = abs(signal.suggested_take_profit - signal.entry_price)
+                        if signal.direction == TradeDirection.BUY:
+                            actual_stop = fill_price - signal.initial_risk_distance
+                            actual_tp = fill_price + tp_dist
+                        else:
+                            actual_stop = fill_price + signal.initial_risk_distance
+                            actual_tp = fill_price - tp_dist
+                        init_dist = signal.initial_risk_distance
+                    else:
+                        actual_stop = signal.suggested_stop
+                        actual_tp = None
+                        init_dist = max(abs(fill_price - signal.suggested_stop), signal.initial_risk_distance)
                     pos = Position(
                         trade_id=f"RPL-{trade_counter:05d}",
                         idempotency_key=f"{sym}:{signal.timestamp.isoformat()}",
@@ -290,14 +320,14 @@ class HistoricalReplayEngine:
                         stage=TradeStage.ENTERED,
                         entry_price=fill_price,
                         current_price=fill_price,
-                        initial_stop=signal.suggested_stop,
-                        current_stop=signal.suggested_stop,
-                        take_profit=None,
+                        initial_stop=actual_stop,
+                        current_stop=actual_stop,
+                        take_profit=actual_tp,
                         stake=approval.stake,
                         remaining_fraction=1.0,
                         multiplier=profile.multiplier,
                         initial_risk_amount=approval.risk_amount,
-                        initial_risk_distance=max(abs(fill_price - signal.suggested_stop), signal.initial_risk_distance),
+                        initial_risk_distance=init_dist,
                         opened_at=signal.timestamp,
                         last_updated_at=signal.timestamp,
                         squeeze_state_at_entry=signal.squeeze_state.value,
@@ -305,6 +335,7 @@ class HistoricalReplayEngine:
                         momentum_at_entry=state.squeeze.val,
                         contract_id=contract_id,
                         policy=policy,
+                        metadata={"timeframe_sec": signal.timeframe_sec},
                     )
                     open_positions.append(pos)
 

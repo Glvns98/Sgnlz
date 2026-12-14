@@ -48,16 +48,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run_p.add_argument("--max-seconds", type=float, default=None, help="Optional bounded runtime in seconds")
     run_p.add_argument("--no-dashboard", action="store_true", help="Disable terminal dashboard output")
+    run_p.add_argument("--tf", type=int, default=None, help="Timeframe override in seconds (e.g. 60 for M1)")
 
     bt_p = sub.add_parser("backtest", help="Run 5-policy management comparison backtest")
     bt_p.add_argument("--symbols", default="R_100,R_75,R_50", help="Comma-separated symbols")
     bt_p.add_argument("--bars", type=int, default=1200, help="Synthetic bars per symbol if no CSV")
     bt_p.add_argument("--csv", default=None, help="Optional CSV OHLC path for single symbol")
+    bt_p.add_argument("--engine", choices=["legacy_squeeze", "early_trend_v2"], default=None, help="Signal engine override")
+    bt_p.add_argument("--tf", type=int, default=None, help="Timeframe override in seconds (e.g. 60 for M1)")
 
     wf_p = sub.add_parser("walkforward", help="Run Train -> Validate -> Out-of-Sample walk-forward")
     wf_p.add_argument("--symbols", default="R_100,R_75", help="Comma-separated symbols")
     wf_p.add_argument("--bars", type=int, default=1800, help="Synthetic bars per symbol")
     wf_p.add_argument("--folds", type=int, default=4, help="Number of walk-forward folds")
+    wf_p.add_argument("--engine", choices=["legacy_squeeze", "early_trend_v2"], default=None, help="Signal engine override")
 
     rep_p = sub.add_parser("report", help="Print performance & management-quality report from SQLite")
     rep_p.add_argument("--db", default=None, help="SQLite DB path override")
@@ -67,16 +71,25 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _run_backtest_cmd(args: argparse.Namespace) -> int:
     settings = load_settings(args.settings, args.symbols_cfg)
+    sig_updates: dict[str, object] = {}
+    if args.engine:
+        sig_updates["engine_type"] = args.engine
+    if args.tf is not None:
+        sig_updates["timeframe_sec_override"] = args.tf
+    if sig_updates:
+        settings = settings.model_copy(
+            update={"signal_engine": settings.signal_engine.model_copy(update=sig_updates)}
+        )
     configure_logging(settings.logging)
     syms = [s.strip() for s in args.symbols.split(",") if s.strip()]
     candles_by_sym = {}
     if args.csv:
         sym = syms[0]
-        tf = settings.symbols[sym].primary_timeframe if sym in settings.symbols else 300
+        tf = settings.resolved_timeframe_for(settings.symbols[sym]) if sym in settings.symbols else (args.tf or 300)
         candles_by_sym[sym] = load_candles_from_csv(args.csv, sym, timeframe_sec=tf)
     else:
         for idx, sym in enumerate(syms):
-            tf = settings.symbols[sym].primary_timeframe if sym in settings.symbols else 300
+            tf = settings.resolved_timeframe_for(settings.symbols[sym]) if sym in settings.symbols else (args.tf or 300)
             candles_by_sym[sym] = generate_synthetic_deriv_candles(
                 sym, bars=args.bars, timeframe_sec=tf, seed=42 + idx * 17
             )
@@ -109,13 +122,17 @@ def _run_backtest_cmd(args: argparse.Namespace) -> int:
 
 def _run_walkforward_cmd(args: argparse.Namespace) -> int:
     settings = load_settings(args.settings, args.symbols_cfg)
+    if args.engine:
+        settings = settings.model_copy(
+            update={"signal_engine": settings.signal_engine.model_copy(update={"engine_type": args.engine})}
+        )
     configure_logging(settings.logging)
     syms = [s.strip() for s in args.symbols.split(",") if s.strip()]
     candles_by_sym = {
         sym: generate_synthetic_deriv_candles(
             sym,
             bars=args.bars,
-            timeframe_sec=settings.symbols[sym].primary_timeframe if sym in settings.symbols else 300,
+            timeframe_sec=settings.resolved_timeframe_for(settings.symbols[sym]) if sym in settings.symbols else 300,
             seed=100 + idx * 13,
         )
         for idx, sym in enumerate(syms)
@@ -170,6 +187,10 @@ def cli_main(argv: list[str] | None = None) -> int:
         args.symbols_cfg,
         mode_override=mode_map[args.mode],
     )
+    if getattr(args, "tf", None) is not None:
+        settings = settings.model_copy(
+            update={"signal_engine": settings.signal_engine.model_copy(update={"timeframe_sec_override": args.tf})}
+        )
     configure_logging(settings.logging)
     orch = EngineOrchestrator(settings, show_dashboard=not args.no_dashboard)
     orch.install_signal_handlers()

@@ -49,8 +49,9 @@ from bot.notifications.router import NotificationRouter
 from bot.notifications.slack import SlackNotifier
 from bot.risk.risk_manager import RiskManager
 from bot.storage.database import SQLiteStorageEngine
+from bot.strategy.early_trend_signals import EarlyTrendSignalEngine
 from bot.strategy.market_state import MultiTimeframeAnalyzer
-from bot.strategy.signals import SignalEngine
+from bot.strategy.signals import build_signal_engine, early_trend_config_from_settings
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,8 @@ class EngineOrchestrator:
         self.audit_log = DecisionAuditLogger(settings.logging.json_log_path)
         self.risk_manager = RiskManager(settings.risk)
         self.trade_manager = TradeManager(settings.management)
-        self.signal_engine = SignalEngine()
+        self.signal_engine = build_signal_engine(settings.signal_engine)
+        self._early_trend_cfg = early_trend_config_from_settings(settings.signal_engine)
         self.notifier = NotificationRouter(settings.notifications)
         self.dashboard = TerminalDashboard()
 
@@ -107,6 +109,7 @@ class EngineOrchestrator:
         self._last_symbol_refresh: float = 0.0
         self._signals_published: int = 0
         self._poll_sweeps: int = 0
+        self._provisional_seen_epoch: dict[str, int] = {}
 
     @property
     def is_balance_free_signal_mode(self) -> bool:
@@ -126,10 +129,11 @@ class EngineOrchestrator:
             )
             self.analyzers[profile.symbol] = MultiTimeframeAnalyzer(
                 symbol=profile.symbol,
-                primary_tf=profile.primary_timeframe,
+                primary_tf=self.settings.resolved_timeframe_for(profile),
                 higher_tf=profile.higher_timeframe,
                 lower_tf=profile.lower_timeframe,
                 squeeze_config=sq_cfg,
+                early_trend_config=self._early_trend_cfg,
             )
         return self.analyzers[profile.symbol]
 
@@ -204,7 +208,7 @@ class EngineOrchestrator:
             key=lambda p: (0 if p.exchange_is_open else 1, p.submarket, p.symbol),
         )
         for profile in ordered_profiles:
-            tf = profile.primary_timeframe
+            tf = self.settings.resolved_timeframe_for(profile)
             try:
                 hist = await self.market_data.bootstrap_history(
                     profile.symbol, tf, count=self.settings.deriv.history_candles
@@ -221,6 +225,7 @@ class EngineOrchestrator:
             latest_st = self.market_states.get(profile.symbol)
             if latest_st is None:
                 continue
+            tf = self.settings.resolved_timeframe_for(profile)
             active = next((p for p in self.open_positions if p.symbol == profile.symbol), None)
             if active is not None and not active.metadata.get("slack_thread_ts"):
                 backfill_sig = TradeSignal(
@@ -234,21 +239,26 @@ class EngineOrchestrator:
                     confidence=float(active.metadata.get("confidence", 0.75)),
                     regime=latest_st.regime,
                     timestamp=active.opened_at,
-                    timeframe_sec=profile.primary_timeframe,
+                    timeframe_sec=tf,
                     entry_price=active.entry_price,
                     suggested_stop=active.initial_stop,
                     initial_risk_distance=active.initial_risk_distance,
+                    suggested_take_profit=active.take_profit,
                     reasons=("restored_active_exposure", "squeeze_momentum_aligned"),
                 )
                 await self._publish_position_opened(active, backfill_sig, latest_st, profile)
 
-        # Evaluate hydrated signals across the whole universe, ranked by confidence
+        # Evaluate hydrated signals across fresh candles only (avoid stale setups on reboot)
         candidates: list[tuple[TradeSignal, MarketStateSnapshot, SymbolProfile]] = []
+        now_ep = int(datetime.now(UTC).timestamp())
         for profile in ordered_profiles:
             if not profile.exchange_is_open:
                 continue
             latest_st = self.market_states.get(profile.symbol)
             if latest_st is None:
+                continue
+            tf = self.settings.resolved_timeframe_for(profile)
+            if (now_ep - int(latest_st.timestamp.timestamp())) > max(tf * 2, 120):
                 continue
             if any(p.symbol == profile.symbol for p in self.open_positions):
                 continue
@@ -259,31 +269,7 @@ class EngineOrchestrator:
 
         candidates.sort(key=lambda item: item[0].confidence, reverse=True)
         for sig, latest_st, profile in candidates:
-            rs = self._current_risk_state()
-            receipt = await self.execution.submit_signal(
-                sig, profile, self.open_positions, rs, latest_st
-            )
-            if receipt.accepted and receipt.position is not None:
-                self.open_positions.append(receipt.position)
-                self._signals_published += 1
-                self.storage.record_signal(sig, executed=True)
-                await self._publish_position_opened(receipt.position, sig, latest_st, profile)
-            elif (
-                self.settings.notifications.send_unentered_analysis_signals
-                and (
-                    "max_open_positions" in receipt.reason
-                    or "max_group_exposure" in receipt.reason
-                    or "max_concurrent_risk" in receipt.reason
-                )
-            ):
-                await self._publish_analysis_signal(sig, latest_st, profile, receipt.reason)
-            elif receipt.reason not in ("duplicate_idempotency_key_blocked", "analysis_only_mode_no_execution"):
-                logger.warning(
-                    "Signal not opened for %s (%s): %s",
-                    sig.symbol,
-                    sig.signal_type.value,
-                    receipt.reason,
-                )
+            await self._execute_and_publish_entry(sig, latest_st, profile)
 
         self.latest_action = "MONITORING"
         self.latest_reason = f"hydrated_{len(self.market_states)}_symbols"
@@ -329,7 +315,7 @@ class EngineOrchestrator:
             return
 
         state = analyzer.update(candle)
-        if state is None or candle.timeframe_sec != profile.primary_timeframe:
+        if state is None or candle.timeframe_sec != self.settings.resolved_timeframe_for(profile):
             return
 
         self.market_states[candle.symbol] = state
@@ -348,6 +334,19 @@ class EngineOrchestrator:
                     pos,
                     pos.current_stop,
                     self._classify_stop_exit_reason(pos),
+                    state,
+                    profile,
+                )
+                continue
+
+            if (
+                self.trade_manager.stop_manager.check_take_profit_hit(pos, candle.high, candle.low)
+                and pos.take_profit is not None
+            ):
+                await self._close_position(
+                    pos,
+                    pos.take_profit,
+                    ExitReason.TAKE_PROFIT,
                     state,
                     profile,
                 )
@@ -409,36 +408,47 @@ class EngineOrchestrator:
             )
 
         if active is None and signal.signal_type in (SignalType.NEW_OPPORTUNITY, SignalType.CONTINUATION):
-            risk_state = self._current_risk_state()
-            receipt = await self.execution.submit_signal(
-                signal, profile, self.open_positions, risk_state, state
-            )
-            if receipt.accepted and receipt.position is not None:
-                self.open_positions.append(receipt.position)
-                self._signals_published += 1
-                self.storage.record_signal(signal, executed=True)
-                self.latest_action = "OPEN_POSITION"
-                self.latest_reason = receipt.reason
-                await self._publish_position_opened(receipt.position, signal, state, profile)
-            elif (
-                self.settings.notifications.send_unentered_analysis_signals
-                and (
-                    "max_open_positions" in receipt.reason
-                    or "max_group_exposure" in receipt.reason
-                    or "max_concurrent_risk" in receipt.reason
-                )
-            ):
-                await self._publish_analysis_signal(signal, state, profile, receipt.reason)
-            elif receipt.reason not in ("duplicate_idempotency_key_blocked", "analysis_only_mode_no_execution"):
-                logger.warning(
-                    "Signal not opened for %s (%s): %s",
-                    signal.symbol,
-                    signal.signal_type.value,
-                    receipt.reason,
-                )
+            await self._execute_and_publish_entry(signal, state, profile)
 
         if self.show_dashboard:
             self.dashboard.print_snapshot(self._snapshot_dashboard())
+
+    async def _execute_and_publish_entry(
+        self,
+        signal: TradeSignal,
+        state: MarketStateSnapshot,
+        profile: SymbolProfile,
+    ) -> bool:
+        """Run 7-stage execution check, update active state, and notify Slack/Reddit."""
+        risk_state = self._current_risk_state()
+        receipt = await self.execution.submit_signal(
+            signal, profile, self.open_positions, risk_state, state
+        )
+        if receipt.accepted and receipt.position is not None:
+            self.open_positions.append(receipt.position)
+            self._signals_published += 1
+            self.storage.record_signal(signal, executed=True)
+            self.latest_action = "OPEN_POSITION"
+            self.latest_reason = receipt.reason
+            await self._publish_position_opened(receipt.position, signal, state, profile)
+            return True
+        if (
+            self.settings.notifications.send_unentered_analysis_signals
+            and (
+                "max_open_positions" in receipt.reason
+                or "max_group_exposure" in receipt.reason
+                or "max_concurrent_risk" in receipt.reason
+            )
+        ):
+            await self._publish_analysis_signal(signal, state, profile, receipt.reason)
+        elif receipt.reason not in ("duplicate_idempotency_key_blocked", "analysis_only_mode_no_execution"):
+            logger.warning(
+                "Signal not opened for %s (%s): %s",
+                signal.symbol,
+                signal.signal_type.value,
+                receipt.reason,
+            )
+        return False
 
     async def _publish_position_opened(
         self,
@@ -721,6 +731,15 @@ class EngineOrchestrator:
                 profile,
             )
             return
+        if stop_mgr.check_take_profit_hit(pos, bar.high, bar.low) and pos.take_profit is not None:
+            await self._close_position(
+                pos,
+                pos.take_profit,
+                ExitReason.TAKE_PROFIT,
+                state,
+                profile,
+            )
+            return
 
         cur_r = pos.unrealized_r()
         mgmt = self.settings.management
@@ -958,28 +977,74 @@ class EngineOrchestrator:
                         break
                     if not profile.exchange_is_open and profile.symbol not in open_syms:
                         continue
-                    tf = profile.primary_timeframe
+                    tf = self.settings.resolved_timeframe_for(profile)
                     last_ep = self.market_data.last_closed_epoch(profile.symbol, tf)
-                    ran_closed = False
-                    if last_ep is None or (now_epoch // tf) > (last_ep // tf):
+                    want_provisional = (
+                        profile.exchange_is_open
+                        and profile.symbol not in open_syms
+                        and isinstance(self.signal_engine, EarlyTrendSignalEngine)
+                        and self.settings.signal_engine.enable_provisional_intrabar
+                    )
+                    bar_rolled = last_ep is None or (now_epoch // tf) > (last_ep // tf)
+                    if not (bar_rolled or profile.symbol in open_syms or want_provisional):
+                        continue
+
+                    try:
+                        new_candles, forming_bar = await self.market_data.poll_candles_and_forming(
+                            profile.symbol, tf, count=5
+                        )
+                        for c in new_candles:
+                            await self.on_closed_candle(c)
+                        ran_closed = bool(new_candles)
+                    except Exception as exc:
+                        logger.debug("Poll error for %s (%ds): %s", profile.symbol, tf, exc)
+                        continue
+
+                    if forming_bar is None or ran_closed:
+                        continue
+
+                    if profile.symbol in open_syms:
                         try:
-                            new_candles = await self.market_data.fetch_new_closed_candles(
-                                profile.symbol, tf, count=5
-                            )
-                            for c in new_candles:
-                                await self.on_closed_candle(c)
-                            ran_closed = bool(new_candles)
-                        except Exception as exc:
-                            logger.debug("Poll error for %s (%ds): %s", profile.symbol, tf, exc)
-                    if profile.symbol in open_syms and not ran_closed:
-                        try:
-                            bar = await self.market_data.fetch_latest_price_bar(profile.symbol, tf)
-                            if bar is not None:
-                                for pos in list(self.open_positions):
-                                    if pos.symbol == profile.symbol:
-                                        await self._monitor_open_position_intrabar(pos, bar, profile)
+                            for pos in list(self.open_positions):
+                                if pos.symbol == profile.symbol:
+                                    await self._monitor_open_position_intrabar(pos, forming_bar, profile)
                         except Exception as exc:
                             logger.debug("Intra-bar monitor error for %s (%ds): %s", profile.symbol, tf, exc)
+                    elif want_provisional and isinstance(self.signal_engine, EarlyTrendSignalEngine):
+                        try:
+                            elapsed = max(0.0, float(now_epoch - forming_bar.epoch))
+                            progress = min(1.0, elapsed / max(float(tf), 1.0))
+                            if (
+                                progress >= self.settings.signal_engine.provisional_min_bar_progress
+                                and self._provisional_seen_epoch.get(profile.symbol) != forming_bar.epoch
+                            ):
+                                analyzer = self.analyzers.get(profile.symbol)
+                                prov_state = analyzer.peek_provisional(forming_bar, bar_progress=progress) if analyzer else None
+                                if prov_state is not None and prov_state.early_trend is not None:
+                                    prov_sig = self.signal_engine.evaluate_provisional(
+                                        prov_state,
+                                        prov_state.early_trend,
+                                        profile,
+                                        bar_progress=progress,
+                                    )
+                                    if prov_sig.signal_type in (SignalType.NEW_OPPORTUNITY, SignalType.CONTINUATION):
+                                        self._provisional_seen_epoch[profile.symbol] = forming_bar.epoch
+                                        self.storage.record_signal(prov_sig, executed=False)
+                                        logger.info(
+                                            "PROVISIONAL %s signal on %s (%s %d%% bar): edge=%.4f conf=%.2f",
+                                            prov_sig.direction.value if prov_sig.direction else "",
+                                            profile.symbol,
+                                            f"M{max(1, tf // 60)}",
+                                            round(progress * 100),
+                                            prov_sig.metadata.get("edge_long", 0.0),
+                                            prov_sig.confidence,
+                                        )
+                                        if self.settings.signal_engine.allow_provisional_execution:
+                                            await self._execute_and_publish_entry(prov_sig, prov_state, profile)
+                                        elif self.settings.notifications.send_unentered_analysis_signals:
+                                            await self._publish_analysis_signal(prov_sig, prov_state, profile, "provisional_signal_watch")
+                        except Exception as exc:
+                            logger.debug("Provisional intrabar scan error for %s (%ds): %s", profile.symbol, tf, exc)
 
                 self._poll_sweeps += 1
                 if self._poll_sweeps % 30 == 0:

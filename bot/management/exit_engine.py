@@ -71,24 +71,52 @@ class ExitEngine:
                 thesis_status="UNCERTAIN",
             )
 
-        opposing_strong = (is_buy and market_state.momentum_state == MomentumState.STRONG_BEARISH) or (
-            not is_buy and market_state.momentum_state == MomentumState.STRONG_BULLISH
-        )
-        opposing_weak = (is_buy and market_state.momentum_state == MomentumState.WEAK_BEARISH) or (
-            not is_buy and market_state.momentum_state == MomentumState.WEAK_BULLISH
-        )
-        opposing_cross = (is_buy and market_state.has_transition(MomentumTransition.ZERO_CROSS_DOWN)) or (
-            not is_buy and market_state.has_transition(MomentumTransition.ZERO_CROSS_UP)
-        )
-        aligned_momentum = (
-            is_buy and market_state.momentum_state in (MomentumState.STRONG_BULLISH, MomentumState.WEAK_BULLISH)
-        ) or (
-            not is_buy and market_state.momentum_state in (MomentumState.STRONG_BEARISH, MomentumState.WEAK_BEARISH)
-        )
+        et = market_state.early_trend
+        use_et = et is not None and et.is_ready
+        if use_et:
+            assert et is not None
+            d_sign = 1.0 if is_buy else -1.0
+            aligned_edge = d_sign * et.edge_long
+            prev_aligned_edge = 0.0 if et.prev_edge_long is None else d_sign * et.prev_edge_long
+            opposing_strong = aligned_edge <= -0.055 and (d_sign * et.pred_r6) < 0.0
+            opposing_weak = -0.055 < aligned_edge <= -0.025
+            opposing_cross = aligned_edge <= -0.045 and prev_aligned_edge > -0.045
+            aligned_momentum = aligned_edge >= 0.0 or (d_sign * et.kalman_vel_z) >= 0.25
+            fading_momentum = (
+                (d_sign * et.kalman_acc_z) <= -0.40 and aligned_edge < 0.02
+            ) or et.exhaustion_pressure >= 0.65
+            norm_mom = et.edge_long / 0.08
+            min_bars_ok = position.bars_held >= 2
+        else:
+            opposing_strong = (is_buy and market_state.momentum_state == MomentumState.STRONG_BEARISH) or (
+                not is_buy and market_state.momentum_state == MomentumState.STRONG_BULLISH
+            )
+            opposing_weak = (is_buy and market_state.momentum_state == MomentumState.WEAK_BEARISH) or (
+                not is_buy and market_state.momentum_state == MomentumState.WEAK_BULLISH
+            )
+            opposing_cross = (is_buy and market_state.has_transition(MomentumTransition.ZERO_CROSS_DOWN)) or (
+                not is_buy and market_state.has_transition(MomentumTransition.ZERO_CROSS_UP)
+            )
+            aligned_momentum = (
+                is_buy and market_state.momentum_state in (MomentumState.STRONG_BULLISH, MomentumState.WEAK_BULLISH)
+            ) or (
+                not is_buy and market_state.momentum_state in (MomentumState.STRONG_BEARISH, MomentumState.WEAK_BEARISH)
+            )
+            fading_momentum = (
+                is_buy and market_state.has_transition(MomentumTransition.BULLISH_DECELERATION)
+            ) or (
+                (not is_buy) and market_state.has_transition(MomentumTransition.BEARISH_DECELERATION)
+            )
+            norm_mom = market_state.squeeze.normalized_momentum
+            min_bars_ok = True
 
         # 3. Trade Recovery Logic (NO averaging down / NO martingale — thesis validation only)
         if cur_r < 0.0:
-            if opposing_strong and (opposing_cross or position.decay_bars >= self.settings.momentum_exit_min_decay_bars):
+            if (
+                min_bars_ok
+                and opposing_strong
+                and (opposing_cross or position.decay_bars >= self.settings.momentum_exit_min_decay_bars)
+            ):
                 return ExitAssessment(
                     should_exit=True,
                     emergency=False,
@@ -98,7 +126,7 @@ class ExitEngine:
                     reason_code="thesis_invalidated_opposing_momentum",
                     thesis_status="INVALIDATED",
                 )
-            if opposing_weak or market_state.squeeze_state == SqueezeState.SQUEEZE_ON:
+            if opposing_weak or ((not use_et) and market_state.squeeze_state == SqueezeState.SQUEEZE_ON):
                 if position.bars_held >= self.settings.stagnation_bars and cur_r < -0.35:
                     return ExitAssessment(
                         should_exit=True,
@@ -143,21 +171,15 @@ class ExitEngine:
                 )
 
         # 5. 5-Level Professional Exit Hierarchy
-        fading_momentum = (
-            is_buy and market_state.has_transition(MomentumTransition.BULLISH_DECELERATION)
-        ) or (
-            (not is_buy) and market_state.has_transition(MomentumTransition.BEARISH_DECELERATION)
-        )
         price_stalling = (is_buy and not market_state.price_progressing_bull) or (
             (not is_buy) and not market_state.price_progressing_bear
         )
         structure_failed = (is_buy and market_state.structure_broken_bull) or (
             (not is_buy) and market_state.structure_broken_bear
         )
-        norm_mom = market_state.squeeze.normalized_momentum
 
         # Level 4 — Momentum Reversal (Zero-Line Cross against position)
-        if opposing_cross and (
+        if min_bars_ok and opposing_cross and (
             opposing_strong
             or position.decay_bars >= self.settings.momentum_exit_min_decay_bars
             or (cur_r > 0.15 and position.bars_held >= 1)

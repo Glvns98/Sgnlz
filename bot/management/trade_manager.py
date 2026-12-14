@@ -47,16 +47,27 @@ class TradeManager:
         cur_r = position.unrealized_r()
         is_buy = position.direction == TradeDirection.BUY
 
-        # Update momentum decay counter heuristically on evaluation
-        decelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_DECELERATION)) or (
-            not is_buy and market_state.has_transition(MomentumTransition.BEARISH_DECELERATION)
-        )
-        opposing = (
-            is_buy and market_state.momentum_state in (MomentumState.WEAK_BEARISH, MomentumState.STRONG_BEARISH)
-        ) or (
-            not is_buy and market_state.momentum_state in (MomentumState.WEAK_BULLISH, MomentumState.STRONG_BULLISH)
-        )
-        if decelerating or opposing or market_state.has_transition(MomentumTransition.MOMENTUM_EXHAUSTION):
+        # Update momentum decay counter on evaluation (prefer early_trend kinematics when active)
+        et = market_state.early_trend
+        if et is not None and et.is_ready:
+            d_sign = 1.0 if is_buy else -1.0
+            aligned_edge = d_sign * et.edge_long
+            aligned_acc = d_sign * et.kalman_acc_z
+            decelerating = aligned_acc < -0.35 and aligned_edge < 0.02
+            opposing = aligned_edge <= -0.045
+            exhausting = et.exhaustion_pressure >= 0.70
+        else:
+            decelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_DECELERATION)) or (
+                not is_buy and market_state.has_transition(MomentumTransition.BEARISH_DECELERATION)
+            )
+            opposing = (
+                is_buy and market_state.momentum_state in (MomentumState.WEAK_BEARISH, MomentumState.STRONG_BEARISH)
+            ) or (
+                not is_buy and market_state.momentum_state in (MomentumState.WEAK_BULLISH, MomentumState.STRONG_BULLISH)
+            )
+            exhausting = market_state.has_transition(MomentumTransition.MOMENTUM_EXHAUSTION)
+
+        if decelerating or opposing or exhausting:
             position.decay_bars += 1
         else:
             position.decay_bars = max(0, position.decay_bars - 1)
@@ -233,6 +244,22 @@ class TradeManager:
         inputs: dict[str, object],
     ) -> ManagementDecision:
         cur_r = position.unrealized_r()
+        is_buy = position.direction == TradeDirection.BUY
+        if position.take_profit is not None and (
+            (is_buy and position.current_price >= position.take_profit)
+            or (not is_buy and position.current_price <= position.take_profit)
+        ):
+            return ManagementDecision(
+                action=ManagementAction.EXIT,
+                reason="micro_scalp_take_profit_reached",
+                confidence=0.96,
+                risk_state=risk_level,
+                target_stage=TradeStage.EXIT,
+                exit_reason=ExitReason.TAKE_PROFIT,
+                inputs=inputs,
+                timestamp=market_state.timestamp,
+            )
+
         exit_check = self.exit_engine.evaluate(position, market_state)
 
         if exit_check.should_exit:

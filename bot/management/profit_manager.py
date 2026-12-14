@@ -57,26 +57,44 @@ class ProfitStateManager:
         giveback_ratio = position.profit_giveback_ratio()
 
         is_buy = position.direction == TradeDirection.BUY
-        aligned_strong = (is_buy and market_state.momentum_state == MomentumState.STRONG_BULLISH) or (
-            not is_buy and market_state.momentum_state == MomentumState.STRONG_BEARISH
-        )
-        aligned_weak = (is_buy and market_state.momentum_state == MomentumState.WEAK_BULLISH) or (
-            not is_buy and market_state.momentum_state == MomentumState.WEAK_BEARISH
-        )
-        accelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_ACCELERATION)) or (
-            not is_buy and market_state.has_transition(MomentumTransition.BEARISH_ACCELERATION)
-        )
-        decelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_DECELERATION)) or (
-            not is_buy and market_state.has_transition(MomentumTransition.BEARISH_DECELERATION)
-        )
-        opposing_cross = (is_buy and market_state.has_transition(MomentumTransition.ZERO_CROSS_DOWN)) or (
-            not is_buy and market_state.has_transition(MomentumTransition.ZERO_CROSS_UP)
-        )
-        opposing_momentum = (
-            is_buy and market_state.momentum_state in (MomentumState.WEAK_BEARISH, MomentumState.STRONG_BEARISH)
-        ) or (
-            not is_buy and market_state.momentum_state in (MomentumState.WEAK_BULLISH, MomentumState.STRONG_BULLISH)
-        )
+        et = market_state.early_trend
+        use_et = et is not None and et.is_ready
+        if use_et:
+            assert et is not None
+            d_sign = 1.0 if is_buy else -1.0
+            aligned_edge = d_sign * et.edge_long
+            prev_aligned_edge = 0.0 if et.prev_edge_long is None else d_sign * et.prev_edge_long
+            aligned_vel = d_sign * et.kalman_vel_z
+            aligned_acc = d_sign * et.kalman_acc_z
+            aligned_strong = aligned_edge >= 0.055 or aligned_vel >= 0.60
+            aligned_weak = (0.0 <= aligned_edge < 0.055) or (0.15 <= aligned_vel < 0.60)
+            accelerating = aligned_acc >= 0.25
+            decelerating = aligned_acc <= -0.35 and aligned_edge < 0.02
+            opposing_cross = aligned_edge <= -0.045 and prev_aligned_edge > -0.045
+            opposing_momentum = aligned_edge <= -0.045
+            exhausted_signal = et.exhaustion_pressure >= 0.70
+        else:
+            aligned_strong = (is_buy and market_state.momentum_state == MomentumState.STRONG_BULLISH) or (
+                not is_buy and market_state.momentum_state == MomentumState.STRONG_BEARISH
+            )
+            aligned_weak = (is_buy and market_state.momentum_state == MomentumState.WEAK_BULLISH) or (
+                not is_buy and market_state.momentum_state == MomentumState.WEAK_BEARISH
+            )
+            accelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_ACCELERATION)) or (
+                not is_buy and market_state.has_transition(MomentumTransition.BEARISH_ACCELERATION)
+            )
+            decelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_DECELERATION)) or (
+                not is_buy and market_state.has_transition(MomentumTransition.BEARISH_DECELERATION)
+            )
+            opposing_cross = (is_buy and market_state.has_transition(MomentumTransition.ZERO_CROSS_DOWN)) or (
+                not is_buy and market_state.has_transition(MomentumTransition.ZERO_CROSS_UP)
+            )
+            opposing_momentum = (
+                is_buy and market_state.momentum_state in (MomentumState.WEAK_BEARISH, MomentumState.STRONG_BEARISH)
+            ) or (
+                not is_buy and market_state.momentum_state in (MomentumState.WEAK_BULLISH, MomentumState.STRONG_BULLISH)
+            )
+            exhausted_signal = market_state.has_transition(MomentumTransition.MOMENTUM_EXHAUSTION)
 
         # Continuation score [0..1]
         cont = 0.35
@@ -106,7 +124,7 @@ class ProfitStateManager:
         rev = 0.15
         if decelerating:
             rev += 0.20
-        if market_state.has_transition(MomentumTransition.MOMENTUM_EXHAUSTION):
+        if exhausted_signal:
             rev += 0.28
         if opposing_cross:
             rev += 0.35

@@ -147,6 +147,7 @@ class MarketStateSnapshot:
     structure_broken_bear: bool = False
     prev_bcolor: str | None = None
     accel_run_bars: int = 0
+    early_trend: Any | None = None
 
     def has_transition(self, transition: MomentumTransition) -> bool:
         return transition in self.transitions
@@ -177,6 +178,8 @@ class MarketStateSnapshot:
             "underneath_room_atr": round(self.underneath_room_atr, 3),
             "prev_bcolor": self.prev_bcolor,
             "accel_run_bars": self.accel_run_bars,
+            "early_trend_edge": round(self.early_trend.edge_long, 5) if self.early_trend is not None else None,
+            "early_trend_exhaustion": round(self.early_trend.exhaustion_pressure, 4) if self.early_trend is not None else None,
         }
 
 
@@ -198,6 +201,7 @@ class TradeSignal:
     entry_price: float
     suggested_stop: float
     initial_risk_distance: float
+    suggested_take_profit: float | None = None
     reasons: tuple[str, ...] = ()
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -217,6 +221,7 @@ class TradeSignal:
             "entry_price": self.entry_price,
             "suggested_stop": self.suggested_stop,
             "initial_risk_distance": self.initial_risk_distance,
+            "suggested_take_profit": self.suggested_take_profit,
             "reasons": list(self.reasons),
             "metadata": dict(self.metadata),
         }

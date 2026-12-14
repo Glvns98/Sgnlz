@@ -58,23 +58,41 @@ class AdaptiveStopManager:
     ) -> float:
         """Adapt trailing distance to momentum strength, acceleration, volatility, squeeze state & age."""
         snap = market_state.squeeze
-        atr = (
-            snap.range_ma
-            if (snap.is_ready and not math.isnan(snap.range_ma) and snap.range_ma > 0)
-            else position.initial_risk_distance * 0.5
-        )
-        base_factor = symbol_cfg.trailing_factor if symbol_cfg else 1.25
-
+        et = market_state.early_trend
+        use_et = et is not None and et.is_ready
         is_buy = position.direction == TradeDirection.BUY
-        aligned_strong = (is_buy and market_state.momentum_state == MomentumState.STRONG_BULLISH) or (
-            not is_buy and market_state.momentum_state == MomentumState.STRONG_BEARISH
-        )
-        accelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_ACCELERATION)) or (
-            not is_buy and market_state.has_transition(MomentumTransition.BEARISH_ACCELERATION)
-        )
-        decelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_DECELERATION)) or (
-            not is_buy and market_state.has_transition(MomentumTransition.BEARISH_DECELERATION)
-        )
+
+        if use_et:
+            assert et is not None
+            atr = et.atr if (math.isfinite(et.atr) and et.atr > 0.0) else position.initial_risk_distance * 0.5
+            d_sign = 1.0 if is_buy else -1.0
+            aligned_edge = d_sign * et.edge_long
+            aligned_vel = d_sign * et.kalman_vel_z
+            aligned_acc = d_sign * et.kalman_acc_z
+            aligned_strong = aligned_edge >= 0.055 or aligned_vel >= 0.60
+            accelerating = aligned_acc >= 0.25
+            decelerating = aligned_acc <= -0.35 and aligned_edge < 0.02
+            exhausting = et.exhaustion_pressure >= 0.65
+            in_squeeze = False
+        else:
+            atr = (
+                snap.range_ma
+                if (snap.is_ready and not math.isnan(snap.range_ma) and snap.range_ma > 0)
+                else position.initial_risk_distance * 0.5
+            )
+            aligned_strong = (is_buy and market_state.momentum_state == MomentumState.STRONG_BULLISH) or (
+                not is_buy and market_state.momentum_state == MomentumState.STRONG_BEARISH
+            )
+            accelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_ACCELERATION)) or (
+                not is_buy and market_state.has_transition(MomentumTransition.BEARISH_ACCELERATION)
+            )
+            decelerating = (is_buy and market_state.has_transition(MomentumTransition.BULLISH_DECELERATION)) or (
+                not is_buy and market_state.has_transition(MomentumTransition.BEARISH_DECELERATION)
+            )
+            exhausting = market_state.has_transition(MomentumTransition.MOMENTUM_EXHAUSTION)
+            in_squeeze = market_state.squeeze_state == SqueezeState.SQUEEZE_ON
+
+        base_factor = symbol_cfg.trailing_factor if symbol_cfg else 1.25
 
         # Give strong trends room; tighten on deceleration, exhaustion, re-compression, or high age
         mult = base_factor
@@ -84,9 +102,9 @@ class AdaptiveStopManager:
             mult *= 1.15
         if decelerating:
             mult *= 0.78
-        if market_state.has_transition(MomentumTransition.MOMENTUM_EXHAUSTION):
+        if exhausting:
             mult *= 0.65
-        if market_state.squeeze_state == SqueezeState.SQUEEZE_ON:
+        if in_squeeze:
             mult *= 0.80
 
         cur_r = position.unrealized_r()
@@ -111,3 +129,11 @@ class AdaptiveStopManager:
         if position.direction == TradeDirection.BUY:
             return bar_low <= position.current_stop
         return bar_high >= position.current_stop
+
+    @staticmethod
+    def check_take_profit_hit(position: Position, bar_high: float, bar_low: float) -> bool:
+        if position.take_profit is None:
+            return False
+        if position.direction == TradeDirection.BUY:
+            return bar_high >= position.take_profit
+        return bar_low <= position.take_profit

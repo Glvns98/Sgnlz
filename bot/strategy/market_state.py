@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from collections import deque
 from dataclasses import replace
@@ -13,16 +14,26 @@ from bot.core.enums import (
     SqueezeState,
 )
 from bot.core.models import Candle, MarketStateSnapshot, SqueezeSnapshot
+from bot.indicators.early_trend import EarlyTrendConfig, EarlyTrendIndicator, EarlyTrendSnapshot
 from bot.indicators.squeeze import SqueezeConfig, SqueezeMomentumIndicator
 
 
 class MarketStateEngine:
-    """Classifies market state & momentum trajectory from Squeeze.pine snapshots."""
+    """Classifies market state & momentum trajectory from Squeeze.pine + optional EarlyTrend snapshots."""
 
-    def __init__(self, symbol: str, timeframe_sec: int, squeeze_config: SqueezeConfig | None = None) -> None:
+    def __init__(
+        self,
+        symbol: str,
+        timeframe_sec: int,
+        squeeze_config: SqueezeConfig | None = None,
+        early_trend_config: EarlyTrendConfig | None = None,
+    ) -> None:
         self.symbol = symbol
         self.timeframe_sec = timeframe_sec
         self.indicator = SqueezeMomentumIndicator(config=squeeze_config)
+        self.early_indicator: EarlyTrendIndicator | None = (
+            EarlyTrendIndicator(config=early_trend_config) if early_trend_config is not None else None
+        )
         self._norm_history: deque[float] = deque(maxlen=12)
         self._val_history: deque[float] = deque(maxlen=12)
         self._zero_cross_history: deque[int] = deque(maxlen=10)
@@ -43,6 +54,8 @@ class MarketStateEngine:
 
     def reset(self) -> None:
         self.indicator.reset()
+        if self.early_indicator is not None:
+            self.early_indicator.reset()
         self._norm_history.clear()
         self._val_history.clear()
         self._zero_cross_history.clear()
@@ -60,6 +73,11 @@ class MarketStateEngine:
     def update(self, candle: Candle) -> MarketStateSnapshot:
         """Process one closed candle and emit a full MarketStateSnapshot."""
         snap = self.indicator.update(candle.high, candle.low, candle.close)
+        et_snap: EarlyTrendSnapshot | None = (
+            self.early_indicator.update(candle.open, candle.high, candle.low, candle.close)
+            if self.early_indicator is not None
+            else None
+        )
         squeeze_state = self._classify_squeeze(snap)
         momentum_state = self._classify_momentum(snap)
         transitions = self._detect_transitions(snap)
@@ -178,9 +196,19 @@ class MarketStateEngine:
             structure_broken_bear=structure_broken_bear,
             prev_bcolor=prev_bcolor,
             accel_run_bars=self._accel_run_bars,
+            early_trend=et_snap,
         )
         self._last_state = state
         return state
+
+    def peek_provisional(self, candle: Candle, bar_progress: float = 0.5) -> MarketStateSnapshot:
+        """Evaluate a forming candle WITHOUT mutating closed-bar internal state."""
+        clone = copy.deepcopy(self)
+        st = clone.update(candle)
+        if st.early_trend is not None:
+            prov_et = replace(st.early_trend, is_provisional=True, bar_progress=float(bar_progress))
+            return replace(st, early_trend=prov_et)
+        return st
 
     @staticmethod
     def _classify_stage_and_system(snap: SqueezeSnapshot, squeeze_state: SqueezeState) -> tuple[str, str]:
@@ -282,7 +310,9 @@ class MarketStateEngine:
     ) -> MarketRegime:
         if not snap.is_ready or sqz_state == SqueezeState.WARMUP:
             return MarketRegime.WARMUP
-        if volatility_ratio >= 3.2 or (not math.isnan(snap.bb_kc_ratio) and snap.bb_kc_ratio >= 2.8):
+        abnormal_vol_thr = 5.5 if self.early_indicator is not None else 3.2
+        abnormal_bbkc_thr = 4.0 if self.early_indicator is not None else 2.8
+        if volatility_ratio >= abnormal_vol_thr or (not math.isnan(snap.bb_kc_ratio) and snap.bb_kc_ratio >= abnormal_bbkc_thr):
             return MarketRegime.ABNORMAL_VOLATILITY
         if sqz_state == SqueezeState.SQUEEZE_ON:
             return MarketRegime.COMPRESSION
@@ -313,13 +343,19 @@ class MultiTimeframeAnalyzer:
         higher_tf: int | None = 3600,
         lower_tf: int | None = 300,
         squeeze_config: SqueezeConfig | None = None,
+        early_trend_config: EarlyTrendConfig | None = None,
     ) -> None:
         self.symbol = symbol
         self.primary_tf = primary_tf
         self.higher_tf = higher_tf
         self.lower_tf = lower_tf
         self.engines: dict[int, MarketStateEngine] = {
-            primary_tf: MarketStateEngine(symbol, primary_tf, squeeze_config=squeeze_config)
+            primary_tf: MarketStateEngine(
+                symbol,
+                primary_tf,
+                squeeze_config=squeeze_config,
+                early_trend_config=early_trend_config,
+            )
         }
         if higher_tf is not None and higher_tf != primary_tf:
             self.engines[higher_tf] = MarketStateEngine(symbol, higher_tf, squeeze_config=squeeze_config)
@@ -356,3 +392,9 @@ class MultiTimeframeAnalyzer:
         if self.lower_tf and self.lower_tf in self.engines:
             return self.engines[self.lower_tf].last_state
         return None
+
+    def peek_provisional(self, candle: Candle, bar_progress: float = 0.5) -> MarketStateSnapshot | None:
+        eng = self.engines.get(candle.timeframe_sec)
+        if eng is None:
+            return None
+        return eng.peek_provisional(candle, bar_progress=bar_progress)

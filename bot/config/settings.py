@@ -7,7 +7,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from dotenv import load_dotenv
@@ -42,7 +42,7 @@ class DerivSettings(BaseModel):
     endpoint: str = "wss://api.derivws.com/trading/v1/options/ws/public"
     rest_base_url: str = "https://api.derivws.com/trading/v1/options"
     discover_all_symbols: bool = True
-    poll_interval_sec: float = Field(default=30.0, ge=10.0)
+    poll_interval_sec: float = Field(default=30.0, ge=2.0)
     symbol_refresh_sec: float = Field(default=3600.0, ge=300.0)
     ping_interval_sec: float = Field(default=25.0, ge=5.0)
     reconnect_base_sec: float = Field(default=2.0, ge=0.5)
@@ -67,6 +67,20 @@ class SqueezeSettings(BaseModel):
     use_true_range: bool = True
     lazybear_mult_parity: bool = True
     tr_handle_na: bool = False
+
+
+class SignalEngineSettings(BaseModel):
+    engine_type: Literal["legacy_squeeze", "early_trend_v2"] = "legacy_squeeze"
+    timeframe_sec_override: int | None = Field(default=None, ge=60)
+    edge_threshold: float = Field(default=0.055, gt=0.0, le=0.50)
+    continuation_edge_threshold: float = Field(default=0.035, gt=0.0, le=0.50)
+    exhaustion_warn_threshold: float = Field(default=0.62, gt=0.1, le=1.0)
+    min_signal_gap_bars: int = Field(default=3, ge=1)
+    scalp_stop_atr_multiple: float | None = Field(default=None, gt=0.3, le=10.0)
+    scalp_take_profit_r: float | None = Field(default=None, gt=0.3, le=10.0)
+    enable_provisional_intrabar: bool = True
+    provisional_min_bar_progress: float = Field(default=0.45, ge=0.10, le=0.95)
+    allow_provisional_execution: bool = False
 
 
 class RiskSettings(BaseModel):
@@ -188,6 +202,7 @@ class EngineSettings(BaseModel):
     mode: OperatingMode = OperatingMode.ANALYSIS_ONLY
     deriv: DerivSettings = Field(default_factory=DerivSettings)
     squeeze: SqueezeSettings = Field(default_factory=SqueezeSettings)
+    signal_engine: SignalEngineSettings = Field(default_factory=SignalEngineSettings)
     risk: RiskSettings = Field(default_factory=RiskSettings)
     management: ManagementSettings = Field(default_factory=ManagementSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
@@ -205,6 +220,9 @@ class EngineSettings(BaseModel):
         if profile is not None and profile.squeeze is not None:
             return profile.squeeze
         return self.squeeze
+
+    def resolved_timeframe_for(self, profile: SymbolProfile) -> int:
+        return self.signal_engine.timeframe_sec_override or profile.primary_timeframe
 
 
 def load_settings(

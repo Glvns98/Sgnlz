@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 
-from bot.config.settings import SymbolProfile
+from bot.config.settings import SignalEngineSettings, SymbolProfile
 from bot.core.enums import (
     MarketRegime,
     MomentumState,
@@ -15,6 +15,8 @@ from bot.core.enums import (
     TradeDirection,
 )
 from bot.core.models import MarketStateSnapshot, Position, TradeSignal
+from bot.indicators.early_trend import EarlyTrendConfig
+from bot.strategy.early_trend_signals import EarlyTrendSignalEngine
 
 
 class SignalEngine:
@@ -288,3 +290,25 @@ class SignalEngine:
     ) -> str:
         raw = f"{state.symbol}:{state.timeframe_sec}:{state.timestamp.isoformat()}:{sig_type.value}:{direction}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def early_trend_config_from_settings(settings: SignalEngineSettings) -> EarlyTrendConfig | None:
+    """Build EarlyTrendConfig when early_trend_v2 is active; return None for legacy_squeeze."""
+    if settings.engine_type != "early_trend_v2":
+        return None
+    return EarlyTrendConfig(
+        edge_threshold=settings.edge_threshold,
+        continuation_edge_threshold=settings.continuation_edge_threshold,
+        exhaustion_warn_threshold=settings.exhaustion_warn_threshold,
+        min_signal_gap_bars=settings.min_signal_gap_bars,
+        scalp_stop_atr_multiple=settings.scalp_stop_atr_multiple,
+        scalp_take_profit_r=settings.scalp_take_profit_r,
+    )
+
+
+def build_signal_engine(settings: SignalEngineSettings) -> SignalEngine | EarlyTrendSignalEngine:
+    """Instantiate configured signal engine (legacy_squeeze or early_trend_v2)."""
+    et_cfg = early_trend_config_from_settings(settings)
+    if et_cfg is not None:
+        return EarlyTrendSignalEngine(config=et_cfg)
+    return SignalEngine()

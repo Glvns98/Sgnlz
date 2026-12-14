@@ -1467,5 +1467,49 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       expect(jd25LegacyTableComment.body).toContain('> **💹 Now:** 117,677.67 (+0.53R)');
       expect(jd25LegacyTableComment.body).toContain('> **💰 Locked:** +0.05R');
     }
+
+    const m1ProvParsed = parseSlackMessage('stock-indices', 'C0CK1ERLNNN', {
+      ts: '1797265830.000100',
+      blocks: [
+        { type: 'header', text: { type: 'plain_text', text: 'LONG · US Tech 100 (OTC_NDX)' } },
+        {
+          type: 'rich_text',
+          elements: [
+            {
+              type: 'rich_text_section',
+              elements: [
+                { type: 'tag', text: 'LONG', color: 'green' },
+                { type: 'tag', text: 'M1', color: 'blue' },
+                { type: 'tag', text: 'PROVISIONAL', color: 'orange' },
+                { type: 'tag', text: 'B · 68/100', color: 'orange' },
+                { type: 'tag', text: 'R:R 1:1.2', color: 'indigo' },
+                { type: 'tag', text: 'Fixed Target', color: 'gray' },
+                { type: 'text', text: '  16:30 UTC' },
+              ],
+            },
+            {
+              type: 'rich_text_quote',
+              elements: [
+                { type: 'text', text: 'TARGET 21,512.00  +1.2R · +0.056% · Fixed\nENTRY 21,500.00  Market\nSTOP 21,490.00  -1.0R · -0.047%' },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'context',
+          elements: [{ type: 'mrkdwn', text: '*Entry* › BE › Lock › Trail › Exit · ID: `TRD-M1PROV`' }],
+        },
+      ],
+    });
+    expect(m1ProvParsed?.kind).toBe('signal');
+    if (m1ProvParsed?.kind === 'signal') {
+      expect(m1ProvParsed.card.tf).toBe('1m');
+      expect(m1ProvParsed.card.dir).toBe('LONG');
+      expect(m1ProvParsed.card.grade).toBe('B');
+      expect(m1ProvParsed.card.score).toBe(68);
+      expect(m1ProvParsed.card.entry).toBe(21500);
+      expect(m1ProvParsed.card.sl).toBe(21490);
+      expect(m1ProvParsed.card.tp1).toBe(21512);
+    }
   });
 });

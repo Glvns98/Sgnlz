@@ -86,6 +86,22 @@ class DerivLiveBroker:
             raise PermissionError("Deriv client is not authorized for live execution")
         assert signal.direction is not None
         contract_type = "MULTUP" if signal.direction == TradeDirection.BUY else "MULTDOWN"
+        entry_px = max(signal.entry_price, 1e-9)
+        stop_loss_usd = round(
+            min(
+                stake * 0.90,
+                max(0.10, stake * symbol_cfg.multiplier * (signal.initial_risk_distance / entry_px)),
+            ),
+            2,
+        )
+        limit_order: dict[str, float] = {"stop_loss": stop_loss_usd}
+        if signal.suggested_take_profit is not None:
+            tp_dist = abs(signal.suggested_take_profit - signal.entry_price)
+            if tp_dist > 0.0:
+                limit_order["take_profit"] = round(
+                    max(0.10, stake * symbol_cfg.multiplier * (tp_dist / entry_px)),
+                    2,
+                )
         proposal = await self.client.request(
             {
                 "proposal": 1,
@@ -95,6 +111,7 @@ class DerivLiveBroker:
                 "currency": "USD",
                 "multiplier": int(symbol_cfg.multiplier),
                 "symbol": signal.symbol,
+                "limit_order": limit_order,
             }
         )
         prop_obj = proposal.get("proposal") or {}
@@ -113,7 +130,7 @@ class DerivLiveBroker:
             return position.current_price
         resp = await self.client.request({"sell": int(position.contract_id), "price": 0})
         sell_obj = resp.get("sell") or {}
-        return float(sell_obj.get("sold_for", position.current_price))
+        return float(sell_obj.get("exit_tick") or sell_obj.get("spot") or position.current_price)
 
 
 class ExecutionEngine:
@@ -191,7 +208,25 @@ class ExecutionEngine:
         # Stage 7: Position Registration
         self._seen_keys.add(idem_key)
         trade_id = f"TRD-{uuid.uuid4().hex[:8].upper()}"
-        stop_dist = abs(fill_price - signal.suggested_stop)
+        actual_stop = signal.suggested_stop
+        actual_tp = signal.suggested_take_profit
+        stop_inverted = (signal.direction == TradeDirection.BUY and fill_price <= actual_stop) or (
+            signal.direction == TradeDirection.SELL and fill_price >= actual_stop
+        )
+        if signal.suggested_take_profit is not None or stop_inverted:
+            if signal.direction == TradeDirection.BUY:
+                actual_stop = fill_price - signal.initial_risk_distance
+                if signal.suggested_take_profit is not None:
+                    tp_dist = abs(signal.suggested_take_profit - signal.entry_price)
+                    actual_tp = fill_price + tp_dist
+            else:
+                actual_stop = fill_price + signal.initial_risk_distance
+                if signal.suggested_take_profit is not None:
+                    tp_dist = abs(signal.suggested_take_profit - signal.entry_price)
+                    actual_tp = fill_price - tp_dist
+            stop_dist = signal.initial_risk_distance
+        else:
+            stop_dist = abs(fill_price - actual_stop)
         position = Position(
             trade_id=trade_id,
             idempotency_key=idem_key,
@@ -200,9 +235,9 @@ class ExecutionEngine:
             stage=TradeStage.ENTERED,
             entry_price=fill_price,
             current_price=fill_price,
-            initial_stop=signal.suggested_stop,
-            current_stop=signal.suggested_stop,
-            take_profit=None,
+            initial_stop=actual_stop,
+            current_stop=actual_stop,
+            take_profit=actual_tp,
             stake=approval.stake,
             remaining_fraction=1.0,
             multiplier=symbol_cfg.multiplier,
@@ -220,6 +255,8 @@ class ExecutionEngine:
                 "confidence": signal.confidence,
                 "submarket": symbol_cfg.submarket,
                 "market": symbol_cfg.market,
+                "timeframe_sec": signal.timeframe_sec,
+                "signal_status": signal.metadata.get("signal_status", "CONFIRMED"),
             },
         )
         self.storage.upsert_position(position)

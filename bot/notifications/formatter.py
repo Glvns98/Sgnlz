@@ -171,6 +171,8 @@ def _move_pct_str(price: float, entry: float) -> str:
     if entry <= 0.0:
         return "—"
     pct = ((price - entry) / entry) * 100.0
+    if 0.0 < abs(pct) < 0.10:
+        return f"{pct:+.3f}%"
     return f"{pct:+.2f}%"
 
 
@@ -318,7 +320,8 @@ def build_trade_opened_bundle(
     del market_state, risk_pct, symbol_history_trades
     emoji, dir_label = _action_meta(position.direction)
     desc = normalize_symbol_description(position.symbol, symbol_cfg.description or position.symbol)
-    tf_code = format_timeframe_code(symbol_cfg.primary_timeframe)
+    tf_sec = signal.timeframe_sec if signal.timeframe_sec > 0 else symbol_cfg.primary_timeframe
+    tf_code = format_timeframe_code(tf_sec)
     utc_str = position.opened_at.strftime("%H:%M UTC")
 
     has_strength = signal.confidence > 0.0
@@ -361,6 +364,14 @@ def build_trade_opened_bundle(
 
     # ---- Reddit (Tight editorial Markdown, zero tables, zero ASCII) ----
     meta_pills = [f"`{tf_code}`"]
+    is_et2 = signal.metadata.get("engine") == "early_trend_v2"
+    sig_status = str(signal.metadata.get("signal_status", "CONFIRMED"))
+    if is_et2:
+        prog_pct = round(float(signal.metadata.get("bar_progress", 1.0)) * 100)
+        status_label = f"PROVISIONAL ({prog_pct}% FORMING {tf_code})" if sig_status == "PROVISIONAL" else f"CONFIRMED (CLOSED {tf_code})"
+        meta_pills.append(f"**{status_label}**")
+        if signal.metadata.get("entry_style"):
+            meta_pills.append(f"`{signal.metadata['entry_style']}`")
     if has_strength:
         meta_pills.append(f"**{grade_badge}** `{score}/100`")
     if rr_txt:
@@ -402,6 +413,15 @@ def build_trade_opened_bundle(
         _rt_text(" "),
         _rt_tag(tf_code, "blue", bold=True),
     ]
+    if is_et2:
+        ribbon_elems.extend([
+            _rt_text(" "),
+            _rt_tag(
+                "PROVISIONAL" if sig_status == "PROVISIONAL" else "CONFIRMED",
+                "orange" if sig_status == "PROVISIONAL" else "indigo",
+                bold=True,
+            ),
+        ])
     if has_strength:
         ribbon_elems.extend([_rt_text(" "), _rt_tag(f"{grade} · {score}/100", _grade_tag_color(grade), bold=True)])
     if rr_txt:
@@ -492,6 +512,20 @@ def build_trade_opened_bundle(
     )
 
 
+def _resolve_tf_sec(
+    position: Position | None,
+    market_state: MarketStateSnapshot | None,
+    symbol_cfg: SymbolProfile,
+) -> int:
+    if position is not None:
+        raw = position.metadata.get("timeframe_sec")
+        if isinstance(raw, (int, float)) and int(raw) > 0:
+            return int(raw)
+    if market_state is not None and market_state.timeframe_sec > 0:
+        return market_state.timeframe_sec
+    return symbol_cfg.primary_timeframe
+
+
 # ---------------------------------------------------------------------------
 # Thread: management updates
 # ---------------------------------------------------------------------------
@@ -503,7 +537,6 @@ def build_management_comment_bundle(
     prev_stop: float,
     management_cfg: ManagementSettings | None = None,
 ) -> CommentBundle:
-    del market_state
     cfg = management_cfg or ManagementSettings()
     emoji, dir_label = _action_meta(position.direction)
     action = event.decision.action
@@ -514,7 +547,7 @@ def build_management_comment_bundle(
     )
     locked = position.r_for_price(new_stop)
     cur = event.unrealized_r
-    tf_min = max(1, symbol_cfg.primary_timeframe // 60)
+    tf_min = max(1, _resolve_tf_sec(position, market_state, symbol_cfg) // 60)
     dur_str = _duration(position.bars_held * tf_min)
     health = _position_health_badge(cur, locked)
     health_plain, health_color = _health_tag_meta(health)
@@ -624,13 +657,13 @@ def build_position_warning_comment_bundle(
     management_cfg: ManagementSettings | None = None,
 ) -> CommentBundle:
     """Concise position-health warning without matching final-exit keywords."""
-    del market_state, note, detail
+    del note, detail
     cfg = management_cfg or ManagementSettings()
     emoji, dir_label = _action_meta(position.direction)
     cur = position.unrealized_r()
     stop_r = position.r_for_price(position.current_stop)
     remaining_to_stop_r = max(0.0, cur - stop_r)
-    tf_min = max(1, symbol_cfg.primary_timeframe // 60)
+    tf_min = max(1, _resolve_tf_sec(position, market_state, symbol_cfg) // 60)
     dur_str = _duration(position.bars_held * tf_min)
     health = _position_health_badge(cur, stop_r, warning_kind=warning_kind)
     health_plain, health_color = _health_tag_meta(health)
@@ -726,9 +759,10 @@ def build_trade_closed_comment_bundle(
     symbol_cfg: SymbolProfile,
     management_cfg: ManagementSettings | None = None,
 ) -> CommentBundle:
-    del market_state, management_cfg
+    del management_cfg
     emoji, dir_label = _action_meta(trade.direction)
-    tf_min = max(1, symbol_cfg.primary_timeframe // 60)
+    tf_sec = market_state.timeframe_sec if market_state.timeframe_sec > 0 else symbol_cfg.primary_timeframe
+    tf_min = max(1, tf_sec // 60)
     minutes = max(round(trade.duration_sec / 60), trade.bars_held * tf_min)
     dur_str = _duration(minutes)
 
