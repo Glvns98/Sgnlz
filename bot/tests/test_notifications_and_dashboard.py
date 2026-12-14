@@ -759,6 +759,7 @@ def test_gchat_bundles_cards_v2_and_sanitizer() -> None:
     opened_long = build_trade_opened_bundle(pos_long, sig_long, ms, profile, ManagementSettings(), risk_pct=0.01)
     assert "LONG" in opened_long.gchat_text
     assert "BUY · LONG" not in opened_long.gchat_text
+    assert "`" not in opened_long.gchat_text and "*" not in opened_long.gchat_text
     assert len(opened_long.gchat_cards) == 1
     card_json = str(opened_long.gchat_cards[0])
     assert "PROVISIONAL (50% FORMING M1)" in opened_long.gchat_cards[0]["card"]["header"]["subtitle"]
@@ -843,6 +844,7 @@ def test_gchat_bundles_cards_v2_and_sanitizer() -> None:
     )
     mgmt = build_management_comment_bundle(pos_long, ev, ms, profile, prev_stop=1622.00)
     assert "BREAKEVEN SECURED" in mgmt.gchat_text
+    assert "`" not in mgmt.gchat_text and "*" not in mgmt.gchat_text
     assert "<b>BE</b>" in str(mgmt.gchat_cards[0])
     assert "columns" in str(mgmt.gchat_cards[0]) and "materialIcon" in str(mgmt.gchat_cards[0])
     assert "**" not in str(mgmt.gchat_cards[0])
@@ -856,6 +858,7 @@ def test_gchat_bundles_cards_v2_and_sanitizer() -> None:
         headline="⚠️ RISK WARNING · DRAWDOWN",
         note="Drawdown check",
     )
+    assert "`" not in warn.gchat_text and "*" not in warn.gchat_text
     warn_combined = (warn.gchat_text + "\n" + str(warn.gchat_cards)).lower()
     assert "columns" in str(warn.gchat_cards[0]) and "materialicon" in warn_combined
     for forbidden in ("stop loss", "closed", "stop hit"):
@@ -890,6 +893,7 @@ def test_gchat_bundles_cards_v2_and_sanitizer() -> None:
     )
     closed_b = build_trade_closed_comment_bundle(ct, ms, profile)
     assert "WIN · +1.48R" in closed_b.gchat_text
+    assert "`" not in closed_b.gchat_text and "*" not in closed_b.gchat_text
     assert "<b>Exit</b>" in str(closed_b.gchat_cards[0])
     assert "columns" in str(closed_b.gchat_cards[0]) and "materialIcon" in str(closed_b.gchat_cards[0])
 
@@ -1010,8 +1014,18 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
     assert calls[0]["url"] == "https://oauth2.googleapis.com/token"
     assert "messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" in calls[1]["url"]
     assert calls[1]["headers"]["Authorization"] == "Bearer tok_1"
+    assert calls[1]["json"]["fallbackText"] == "Opening signal"
+    assert "text" not in calls[1]["json"]
     assert calls[1]["json"]["thread"] == {"threadKey": "trade-TRD-1"}
     assert "name" not in calls[1]["json"]["thread"]
+
+    # When a <users/...> mention is present alongside cardsV2, both text and fallbackText are included
+    mention_payload = GoogleChatNotifier._build_payload(
+        "<users/all> Warning",
+        cards_v2=[{"cardId": "c-warn", "card": {"header": {"title": "WARN"}}}],
+    )
+    assert mention_payload["text"] == "<users/all> Warning"
+    assert mention_payload["fallbackText"] == "<users/all> Warning"
 
     # Reply uses thread.name (and never both thread.name and thread.threadKey), and handles 401 token refresh
     r2 = await notifier.send(
@@ -1101,12 +1115,12 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
 
     small_states = {"R_100": make_market_state(symbol="R_100")}
     p_txt1, p_cards1 = GoogleChatNotifier.format_market_pulse("PAPER_TRADING", small_states, [], rs)
-    assert "Analyzed `1`" in p_txt1 and "R_100" in str(p_cards1)
+    assert "Analyzed 1" in p_txt1 and "R_100" in str(p_cards1)
 
     many_states = {f"SYM_{i:02d}": make_market_state(symbol=f"SYM_{i:02d}") for i in range(15)}
     many_cfgs = {f"SYM_{i:02d}": SymbolProfile(symbol=f"SYM_{i:02d}", submarket="random_index") for i in range(15)}
     p_txt2, p_cards2 = GoogleChatNotifier.format_market_pulse("PAPER_TRADING", many_states, [], rs, symbols_cfg=many_cfgs)
-    assert "Analyzed `15`" in p_txt2 and "random_index" in str(p_cards2)
+    assert "Analyzed 15" in p_txt2 and "random_index" in str(p_cards2)
 
     # Malformed gchat JSON maps raise ValueError
     with pytest.raises(ValueError):

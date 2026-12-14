@@ -56,16 +56,16 @@ _HEALTH_COLORS = {
 }
 
 # Light/dark-safe high-contrast palette for Google Chat Cards v2 <font color="...">
-_GCHAT_LONG = "#00B377"
-_GCHAT_SHORT = "#E53955"
-_GCHAT_BLUE = "#0284C7"
-_GCHAT_PROTECTED = "#059669"
-_GCHAT_WATCH = "#D97706"
-_GCHAT_PRESSURE = "#EA580C"
-_GCHAT_CRITICAL = "#DC2626"
-_GCHAT_WIN = "#CA8A04"
-_GCHAT_SCRATCH = "#64748B"
-_GCHAT_LOSS = "#B83B5E"
+_GCHAT_LONG = "#10B981"
+_GCHAT_SHORT = "#F43F5E"
+_GCHAT_BLUE = "#0EA5E9"
+_GCHAT_PROTECTED = "#10B981"
+_GCHAT_WATCH = "#F59E0B"
+_GCHAT_PRESSURE = "#F97316"
+_GCHAT_CRITICAL = "#EF4444"
+_GCHAT_WIN = "#F59E0B"
+_GCHAT_SCRATCH = "#94A3B8"
+_GCHAT_LOSS = "#F43F5E"
 
 _GCHAT_HEALTH_COLORS = {
     "💚 Protected": _GCHAT_PROTECTED,
@@ -593,7 +593,7 @@ def build_trade_opened_bundle(
                     _gchat_col_item(
                         [
                             _gchat_metric_tile(
-                                "ENTRY PRICE",
+                                "ENTRY",
                                 _gchat_font(entry_px, _GCHAT_BLUE, bold=True),
                                 f"Market · {tf_code}",
                                 "my_location",
@@ -603,7 +603,7 @@ def build_trade_opened_bundle(
                     _gchat_col_item(
                         [
                             _gchat_metric_tile(
-                                "PROTECTIVE STOP",
+                                "STOP",
                                 _gchat_font(format_price(sl), _GCHAT_CRITICAL, bold=True),
                                 f"-1.0R ({_move_pct_str(sl, entry)})",
                                 "shield",
@@ -617,7 +617,7 @@ def build_trade_opened_bundle(
     if tp_px is not None or has_strength:
         left_tile = (
             _gchat_metric_tile(
-                "TOP TARGET (EST.)" if estimated else "FIXED TARGET",
+                "TARGET" if estimated else "FIXED TP",
                 _gchat_font(format_price(tp_px), _GCHAT_LONG, bold=True),
                 f"R:R {rr_txt} ({_move_pct_str(tp_px, entry)})" if rr_txt else _move_pct_str(tp_px, entry),
                 "flag",
@@ -627,13 +627,13 @@ def build_trade_opened_bundle(
         )
         right_tile = (
             _gchat_metric_tile(
-                "SIGNAL QUALITY",
-                _gchat_font(f"{grade_badge} · {score}/100", _GCHAT_WIN, bold=True),
+                "QUALITY",
+                _gchat_font(f"{grade_badge} ({score}/100)", _GCHAT_WIN, bold=True),
                 symbol_cfg.reddit_flair,
                 "bolt",
             )
             if has_strength
-            else _gchat_metric_tile("SIGNAL STATUS", f"<b>{_gchat_esc(sig_status)}</b>", symbol_cfg.reddit_flair, "bolt")
+            else _gchat_metric_tile("STATUS", f"<b>{_gchat_esc(sig_status)}</b>", symbol_cfg.reddit_flair, "bolt")
         )
         gchat_hero_widgets.append(
             {"columns": {"columnItems": [_gchat_col_item([left_tile]), _gchat_col_item([right_tile])]}}
@@ -645,16 +645,16 @@ def build_trade_opened_bundle(
         pct_str = _move_pct_str(price, entry)
         if label == "ENTRY":
             gchat_ladder_lines.append(
-                f"📍 {_gchat_font('ENTRY', _GCHAT_BLUE, bold=True)} · <b>{_gchat_esc(px_str)}</b> · <i>Market</i>"
+                f"📍 {_gchat_font(f'ENTRY · {px_str}', _GCHAT_BLUE, bold=True)} · <i>Market</i>"
             )
         elif label == "STOP":
             gchat_ladder_lines.append(
-                f"🛑 {_gchat_font('STOP', _GCHAT_CRITICAL, bold=True)} · <b>{_gchat_esc(px_str)}</b> · {_gchat_esc(r_str)} ({_gchat_esc(pct_str)})"
+                f"🛑 {_gchat_font(f'STOP · {px_str}', _GCHAT_CRITICAL, bold=True)} · {_gchat_esc(r_str)} ({_gchat_esc(pct_str)})"
             )
         else:
             role = _TARGET_ROLE.get(label, "Target")
             gchat_ladder_lines.append(
-                f"🎯 {_gchat_font(label, _GCHAT_LONG, bold=True)} · <b>{_gchat_esc(px_str)}</b> · {_gchat_esc(r_str)} ({_gchat_esc(pct_str)}) · <i>{_gchat_esc(role)}</i>"
+                f"🎯 {_gchat_font(f'{label} · {px_str}', _GCHAT_LONG, bold=True)} · {_gchat_esc(r_str)} ({_gchat_esc(pct_str)}) · <i>{_gchat_esc(role)}</i>"
             )
 
     gchat_section_hdr = (
@@ -697,13 +697,13 @@ def build_trade_opened_bundle(
     ]
 
     gchat_text_parts = [
-        f"{emoji} *{dir_label}* · {desc} (`{position.symbol}`) · {tf_code}",
-        f"Entry `{entry_px}` · SL `{format_price(sl)}`",
+        f"{emoji} {dir_label} · {desc} ({position.symbol}) · {tf_code}",
+        f"Entry {entry_px} · SL {format_price(sl)}",
     ]
     if tp_px is not None and rr_txt:
-        gchat_text_parts.append(f"{'Est. TP' if estimated else 'TP'} `{format_price(tp_px)}` ({rr_txt})")
+        gchat_text_parts.append(f"{'Est. TP' if estimated else 'TP'} {format_price(tp_px)} ({rr_txt})")
     if has_strength:
-        gchat_text_parts.append(f"{grade_badge} (`{score}/100`)")
+        gchat_text_parts.append(f"{grade_badge} ({score}/100)")
 
     return TradeOpenedBundle(
         title=title,
@@ -847,8 +847,8 @@ def build_management_comment_bundle(
             "cardId": f"mgmt-{event.event_id}"[:64],
             "card": {
                 "header": {
-                    "title": f"{icon} {action_title} · {emoji} {dir_label} · {sym_plain}",
-                    "subtitle": f"{cur:+.2f}R · {health} · {dur_str}",
+                    "title": f"{icon} {action_title}",
+                    "subtitle": f"{emoji} {dir_label} · {sym_plain} · {cur:+.2f}R · {dur_str}",
                 },
                 "sections": [
                     {
@@ -869,7 +869,7 @@ def build_management_comment_bundle(
                                         _gchat_col_item(
                                             [
                                                 _gchat_metric_tile(
-                                                    "STOP UPDATED",
+                                                    "NEW STOP",
                                                     f"{_gchat_esc(old_px)} ➜ {_gchat_font(new_px, gchat_lock_color, bold=True)}",
                                                     f"Locked {locked:+.2f}R",
                                                     "verified_user",
@@ -898,7 +898,7 @@ def build_management_comment_bundle(
             },
         }
     ]
-    gchat_text = f"{icon} *{action_title}* · {sym_plain} · `{cur:+.2f}R` · {health} · Stop `{old_px}` ➜ `{new_px}`"
+    gchat_text = f"{icon} {action_title} · {sym_plain} · {cur:+.2f}R · {health} · Stop {old_px} ➜ {new_px}"
 
     return CommentBundle(
         reddit_markdown=reddit_md,
@@ -1019,8 +1019,8 @@ def build_position_warning_comment_bundle(
             "cardId": f"warn-{position.trade_id}-{warning_kind.lower()}-{position.bars_held}"[:64],
             "card": {
                 "header": {
-                    "title": f"{headline} · {emoji} {dir_label} · {sym_plain}",
-                    "subtitle": f"{cur:+.2f}R · {health} · Buffer {remaining_to_stop_r:.2f}R · {dur_str}",
+                    "title": f"{headline}",
+                    "subtitle": f"{emoji} {dir_label} · {sym_plain} · {cur:+.2f}R · {dur_str}",
                 },
                 "sections": [
                     {
@@ -1041,7 +1041,7 @@ def build_position_warning_comment_bundle(
                                         _gchat_col_item(
                                             [
                                                 _gchat_metric_tile(
-                                                    "PROTECTIVE SL",
+                                                    "ACTIVE SL",
                                                     f"<b>{_gchat_esc(stop_px)}</b> ({_gchat_esc(f'{stop_r:+.2f}R')})",
                                                     f"Buffer {remaining_to_stop_r:.2f}R · Peak {position.mfe_r:+.2f}R",
                                                     "shield",
@@ -1071,8 +1071,8 @@ def build_position_warning_comment_bundle(
         }
     ]
     gchat_text = (
-        f"*{headline}* · {sym_plain} · `{cur:+.2f}R` · {health} · "
-        f"Protective SL `{stop_px}` (`{remaining_to_stop_r:.2f}R` buffer)"
+        f"{headline} · {sym_plain} · {cur:+.2f}R · {health} · "
+        f"Protective SL {stop_px} ({remaining_to_stop_r:.2f}R buffer)"
     )
 
     return CommentBundle(
@@ -1189,8 +1189,8 @@ def build_trade_closed_comment_bundle(
             "cardId": f"close-{trade.trade_id}"[:64],
             "card": {
                 "header": {
-                    "title": f"{headline} · {emoji} {dir_label} · {sym_plain}",
-                    "subtitle": " · ".join(gchat_sub_parts),
+                    "title": f"{headline}",
+                    "subtitle": f"{emoji} {dir_label} · {sym_plain} · {' · '.join(gchat_sub_parts)}",
                 },
                 "sections": [
                     {
@@ -1201,7 +1201,7 @@ def build_trade_closed_comment_bundle(
                                         _gchat_col_item(
                                             [
                                                 _gchat_metric_tile(
-                                                    "FINAL RESULT",
+                                                    "RESULT",
                                                     _gchat_font(f"{r:+.2f}R", gchat_verdict_color, bold=True),
                                                     exit_label,
                                                     gchat_verdict_icon,
@@ -1211,7 +1211,7 @@ def build_trade_closed_comment_bundle(
                                         _gchat_col_item(
                                             [
                                                 _gchat_metric_tile(
-                                                    "EXECUTION PATH",
+                                                    "EXIT PATH",
                                                     f"<b>{_gchat_esc(entry_px)}</b> ➜ <b>{_gchat_esc(exit_px)}</b>",
                                                     f"Peak {trade.mfe:+.2f}R · Dip {trade.mae:+.2f}R",
                                                     "swap_horiz",
@@ -1240,7 +1240,7 @@ def build_trade_closed_comment_bundle(
             },
         }
     ]
-    gchat_text = f"*{headline}* · {sym_plain} · {exit_label}"
+    gchat_text = f"{headline} · {sym_plain} · {exit_label}"
 
     return CommentBundle(
         reddit_markdown=reddit_md,

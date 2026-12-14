@@ -25,9 +25,9 @@ GOOGLE_CHAT_BOT_SCOPE = "https://www.googleapis.com/auth/chat.bot"
 GOOGLE_OAUTH_TOKEN_URI = "https://oauth2.googleapis.com/token"
 REPLY_OPTION_FALLBACK = "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
 
-_GCHAT_LONG = "#00B377"
-_GCHAT_WATCH = "#D97706"
-_GCHAT_CRITICAL = "#DC2626"
+_GCHAT_LONG = "#10B981"
+_GCHAT_WATCH = "#F59E0B"
+_GCHAT_CRITICAL = "#EF4444"
 
 
 @dataclass(frozen=True)
@@ -251,12 +251,14 @@ class GoogleChatNotifier:
         payload: dict[str, Any] = {}
         trimmed = (text or "").strip()
         sanitized_cards = _sanitize_cards_v2(cards_v2)
-        if trimmed:
-            payload["text"] = trimmed[:4096]
-        elif not sanitized_cards:
-            payload["text"] = "Signal update"
         if sanitized_cards:
             payload["cardsV2"] = sanitized_cards
+            if trimmed:
+                payload["fallbackText"] = trimmed[:4096]
+                if "<users/" in trimmed:
+                    payload["text"] = trimmed[:4096]
+        else:
+            payload["text"] = trimmed[:4096] if trimmed else "Signal update"
 
         # Google Chat rejects requests that provide both thread.name and thread.threadKey.
         if use_thread_name and thread_name and thread_name.strip():
@@ -561,7 +563,7 @@ class GoogleChatNotifier:
     def format_risk_alert(risk_state: RiskState, max_dd_pct: float) -> tuple[str, list[dict[str, Any]]]:
         posture = "Entries Restricted" if not risk_state.entries_allowed else "Entries Active"
         color = _GCHAT_CRITICAL if not risk_state.entries_allowed else _GCHAT_WATCH
-        text = f"⚠️ *RISK GUARD* · `{risk_state.level.value}` · {posture}"
+        text = f"⚠️ RISK GUARD · {risk_state.level.value} · {posture}"
         dd_str = html.escape(f"{risk_state.daily_drawdown_pct * 100:.1f}% / {max_dd_pct * 100:.1f}%", quote=False)
         para = "<br>".join(
             [
@@ -593,8 +595,8 @@ class GoogleChatNotifier:
         symbols_cfg: dict[str, Any] | None = None,
     ) -> tuple[str, list[dict[str, Any]]]:
         text = (
-            f"📡 *MARKET PULSE* · Mode `{mode}` · Risk `{risk_state.level.value}` · "
-            f"Analyzed `{len(market_states)}` · Open `{len(open_positions)}`"
+            f"📡 MARKET PULSE · Mode {mode} · Risk {risk_state.level.value} · "
+            f"Analyzed {len(market_states)} · Open {len(open_positions)}"
         )
         lines: list[str] = []
         if not market_states:
