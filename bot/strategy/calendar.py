@@ -149,6 +149,13 @@ def session_key_for_bar(
             prev_day = (open_et - timedelta(days=1)).strftime("%Y-%m-%d")
             return f"ET:{prev_day}"
         return f"ET:{open_et.strftime('%Y-%m-%d')}"
+    if asset_class == AssetClass.INDEX_FUTURES and submarket.lower() == "asia_oceania_otc":
+        open_et = open_utc.astimezone(ET_TZ)
+        # Overnight Sydney/Tokyo/HK session anchored at 18:00 ET (safe across EST & EDT)
+        if open_et.strftime("%H:%M") < "18:00":
+            prev_day = (open_et - timedelta(days=1)).strftime("%Y-%m-%d")
+            return f"ASIA:{prev_day}"
+        return f"ASIA:{open_et.strftime('%Y-%m-%d')}"
     return f"UTC:{open_utc.strftime('%Y-%m-%d')}"
 
 

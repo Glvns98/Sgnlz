@@ -1,9 +1,12 @@
 """Asset-specific VICE-5 calibration matrix & real-time friction telemetry adapter.
 
 Translates any Deriv SymbolProfile (or external instrument profile) into an empirically
-calibrated VICE-5 AssetConfig validated across ~35 days (771,808 five-minute bars across
-95 active symbols) with strict In-Sample selection, untouched Out-of-Sample verification,
-and 2.0x friction stress testing.
+calibrated VICE-5 AssetConfig:
+  - M1 (60s, primary): 4-fold rolling walk-forward calibrated across ~26 days (~2.86M
+    gap-free 1-minute candles across 95 active Deriv symbols) with untouched OOS
+    verification and 2.0x same-trade & gated friction stress testing.
+  - M5 (300s, preserved for legacy/multi-TF profiles): validated across ~35 days
+    (771,808 five-minute bars across 95 active symbols).
 """
 
 from __future__ import annotations
@@ -85,6 +88,7 @@ def build_asset_config(
     vcfg = vice5_cfg or Vice5Settings()
     asset_cls = infer_asset_class(profile)
     sub = (profile.submarket or "").lower()
+    is_m1 = profile.primary_timeframe <= 60
     tick = profile.tick_size or infer_tick_size(
         profile.symbol, profile.market, profile.submarket, reference_price
     )
@@ -104,6 +108,10 @@ def build_asset_config(
     trail_chand = 1.80
     use_bound_anchor = False
     maker_only = False
+    passive_ttl = 2
+    or_bars = 5 if is_m1 else 1
+    max_cost_to_atr = 0.15
+    max_cost_in_r = 0.10
     min_atr_pct = 0.0
     require_med20d = vcfg.require_atr_above_20d_median
 
@@ -251,6 +259,184 @@ def build_asset_config(
             trail_vwap_buf = 0.60
             trail_chand = 2.00
 
+    # M1 (60s) walk-forward calibrated overrides (M1 ATR is ~sqrt(5)=2.24x smaller than M5 ATR,
+    # requiring adjusted cost-to-ATR gate ceilings, wider ATR stop buffers, and M1 session windows).
+    if is_m1:
+        dead_money = 0
+        trail_act = 1.00
+        trail_vwap_buf = 0.65
+        trail_chand = 2.20
+        require_med20d = False
+        or_bars = 5
+        if asset_cls == AssetClass.INDEX_FUTURES:
+            if sub == "europe_otc":
+                # EU/US overlap + US PM impulse (skips 11:30-13:00 ET midday chop)
+                windows = (("08:00", "11:30"), ("13:00", "15:30"))
+                eod = "15:45"
+                exit_mode = ExitMode.MODE_B_HYBRID_SCALP
+                hybrid_r = 1.50
+                maker_only = False
+                stop_atr = 2.00
+                min_tr, climax_tr, max_tr = 1.25, 2.25, 2.75
+                min_body = 0.60
+                min_er, max_vcr = 0.40, 0.85
+                max_cost_to_atr, max_cost_in_r = 0.35, 0.20
+            elif sub == "asia_oceania_otc":
+                # Sydney/Tokyo/HK overnight session (19:05-02:30 ET; EOD flatten 03:00 ET)
+                windows = (("19:05", "02:30"),)
+                eod = "03:00"
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = False
+                stop_atr = 2.00
+                min_tr, climax_tr, max_tr = 1.25, 2.25, 2.75
+                min_body = 0.60
+                min_er, max_vcr = 0.45, 0.80
+                max_cost_to_atr, max_cost_in_r = 0.40, 0.22
+            else:
+                # Americas US Indices (OTC_NDX, OTC_SPC, OTC_DJI)
+                windows = (("09:31", "15:45"),)
+                eod = "15:55"
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = False
+                stop_atr = 2.00
+                min_tr, climax_tr, max_tr = 1.25, 2.25, 2.75
+                min_body = 0.60
+                min_er, max_vcr = 0.45, 0.80
+                max_cost_to_atr, max_cost_in_r = 0.40, 0.22
+        elif asset_cls == AssetClass.FX_MAJOR:
+            eod = "16:45"
+            min_tr, climax_tr, max_tr = 1.25, 2.25, 2.75
+            min_body = 0.60
+            if sub == "minor_pairs":
+                # Frankfurt + London cash open (07:00-13:00 UTC / 02:00-08:00 ET): primary cross impulse
+                windows = (("02:00", "08:00"),)
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = False
+                stop_atr = 2.20
+                min_er, max_vcr = 0.40, 0.85
+                max_cost_to_atr, max_cost_in_r = 0.28, 0.17
+            elif sub == "major_pairs":
+                # NY-London overlap skipping 10:00-10:59 ET NY FX Options Cut / London Fix reversal
+                windows = (("08:00", "09:55"), ("11:00", "11:30"))
+                exit_mode = ExitMode.MODE_B_HYBRID_SCALP
+                hybrid_r = 1.50
+                maker_only = True
+                passive_ttl = 3
+                stop_atr = 2.00
+                min_er, max_vcr = 0.40, 0.85
+                max_cost_to_atr, max_cost_in_r = 0.24, 0.15
+            elif sub == "commodity_basket":
+                # London + NY morning + PM impulse (skips 11:30-13:00 ET midday lull)
+                windows = (("03:00", "11:30"), ("13:00", "15:30"))
+                exit_mode = ExitMode.MODE_B_HYBRID_SCALP
+                hybrid_r = 1.50
+                maker_only = True
+                passive_ttl = 3
+                stop_atr = 2.00
+                min_er, max_vcr = 0.40, 0.85
+                max_cost_to_atr, max_cost_in_r = 0.30, 0.18
+            elif sub == "forex_basket":
+                windows = (("03:00", "15:30"),)
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = False
+                stop_atr = 2.20
+                min_er, max_vcr = 0.45, 0.80
+                max_cost_to_atr, max_cost_in_r = 0.30, 0.18
+            elif sub == "metals":
+                windows = (("08:00", "11:30"),)
+                exit_mode = ExitMode.MODE_B_HYBRID_SCALP
+                hybrid_r = 1.50
+                maker_only = True
+                passive_ttl = 3
+                stop_atr = 2.20
+                min_er, max_vcr = 0.40, 0.85
+                max_cost_to_atr, max_cost_in_r = 0.28, 0.17
+        elif asset_cls == AssetClass.CRYPTO_PERP:
+            # 24/7 continuous crypto with wide M1 stop buffer & selective ER/VCR against stop-hunt wicks
+            windows = (("00:00", "23:59"),)
+            eod = ""
+            exit_mode = ExitMode.MODE_B_HYBRID_SCALP
+            hybrid_r = 1.50
+            maker_only = False
+            stop_atr = 2.80
+            trail_chand = 2.80
+            min_tr, climax_tr, max_tr = 1.25, 1.90, 2.75
+            min_body = 0.60
+            min_er, max_vcr = 0.55, 0.70
+            max_cost_to_atr, max_cost_in_r = 0.24, 0.15
+        elif asset_cls == AssetClass.SYNTHETIC_24_7:
+            windows = (("00:00", "23:59"),)
+            eod = ""
+            if sub == "step_index":
+                # Passive 3-bar retest ratchet; c=0.36 keeps all 5 Step tiers (stpRNG..stpRNG5) active
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = True
+                passive_ttl = 3
+                stop_atr = 2.00
+                min_tr, climax_tr, max_tr = 1.30, 2.25, 2.60
+                min_body = 0.65
+                min_er, max_vcr = 0.45, 0.80
+                max_cost_to_atr, max_cost_in_r = 0.36, 0.20
+            elif sub == "jump_index":
+                # Marketable Bar-1 pure ratchet with 2.5x ATR stop/chandelier (4/4 folds, all 5 Jump tiers)
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = False
+                stop_atr = 2.50
+                trail_vwap_buf = 0.75
+                trail_chand = 2.50
+                trail_act = 1.10
+                min_tr, climax_tr, max_tr = 1.30, 2.25, 2.70
+                min_body = 0.60
+                min_er, max_vcr = 0.47, 0.78
+                max_cost_to_atr, max_cost_in_r = 0.28, 0.18
+            elif sub in ("range_index", "range_break"):
+                # Pure ratchet + 2.8x ATR stop unlocks RB100 & RB200 M1 fat-tail range breakouts
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = False
+                stop_atr = 2.80
+                trail_vwap_buf = 0.80
+                trail_chand = 2.80
+                trail_act = 1.20
+                min_tr, climax_tr, max_tr = 1.25, 2.25, 3.00
+                min_body = 0.60
+                min_er, max_vcr = 0.40, 0.85
+                max_cost_to_atr, max_cost_in_r = 0.42, 0.22
+            elif sub in ("random_daily", "daily_reset"):
+                # Pure ratchet riding structural bull/bear daily-reset drift with 2.5x ATR stop/2.6x trail
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = False
+                stop_atr = 2.50
+                trail_vwap_buf = 0.75
+                trail_chand = 2.60
+                min_tr, climax_tr, max_tr = 1.20, 2.25, 2.85
+                min_body = 0.55
+                min_er, max_vcr = 0.35, 0.90
+                max_cost_to_atr, max_cost_in_r = 0.24, 0.15
+            elif sub == "crash_index":
+                # Tight coil & strong ER=0.50 pure ratchet filters Poisson spike chop
+                exit_mode = ExitMode.MODE_A_PURE_RATCHET
+                maker_only = False
+                stop_atr = 1.75
+                trail_vwap_buf = 0.60
+                trail_chand = 2.00
+                min_tr, climax_tr, max_tr = 1.35, 2.25, 2.50
+                min_body = 0.60
+                min_er, max_vcr = 0.50, 0.75
+                max_cost_to_atr, max_cost_in_r = 0.24, 0.15
+            else:
+                # random_index (Volatility 10-250 & 1s, pure GBM): strict passive Mode B minimizes spread drag
+                exit_mode = ExitMode.MODE_B_HYBRID_SCALP
+                hybrid_r = 1.50
+                maker_only = True
+                passive_ttl = 3
+                stop_atr = 1.75
+                trail_vwap_buf = 0.60
+                trail_chand = 2.00
+                min_tr, climax_tr, max_tr = 1.40, 2.25, 2.40
+                min_body = 0.60
+                min_er, max_vcr = 0.55, 0.70
+                max_cost_to_atr, max_cost_in_r = 0.18, 0.12
+
     # Apply explicit profile overrides if configured
     if profile.exit_mode:
         try:
@@ -277,6 +463,8 @@ def build_asset_config(
         eod_flatten_hhmm=eod,
         risk_pct_per_trade=vcfg.risk_pct_per_trade,
         daily_loss_limit_r=vcfg.daily_loss_limit_r,
+        max_cost_to_atr=max_cost_to_atr,
+        max_cost_in_r=max_cost_in_r,
         min_atr_pct_price=min_atr_pct,
         max_vcr=max_vcr,
         min_tr_atr_mult=min_tr,
@@ -291,6 +479,8 @@ def build_asset_config(
         trail_use_bound_anchor=use_bound_anchor,
         hybrid_partial_r=hybrid_r,
         dead_money_bars=dead_money,
+        passive_ttl_bars=passive_ttl,
+        opening_range_bars=or_bars,
         require_footprint=False,  # Deriv OHLC feed does not publish L2 footprint depth
         maker_only_entry=maker_only,
         allow_ohlc_volume_fallback=vcfg.allow_ohlc_volume_fallback,

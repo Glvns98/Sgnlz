@@ -71,36 +71,60 @@ def test_deriv_calibration_matrix_and_ohlc_fallback() -> None:
     assert c_fx.asset_class == AssetClass.FX_MAJOR
     assert c_fx.allowed_windows == (("08:00", "09:55"), ("11:00", "11:30"))
     assert c_fx.maker_only_entry is True
+    assert c_fx.passive_ttl_bars == 3
+    assert c_fx.opening_range_bars == 5
+    assert c_fx.max_cost_to_atr == 0.24
     assert c_fx.tick_size == 0.00001
     assert c_fx.exit_mode == ExitMode.MODE_B_HYBRID_SCALP
 
+    p_min = SymbolProfile(symbol="frxEURGBP", market="forex", submarket="minor_pairs")
+    c_min = build_asset_config(p_min, vcfg)
+    assert c_min.allowed_windows == (("02:00", "08:00"),)
+    assert c_min.maker_only_entry is False
+    assert c_min.exit_mode == ExitMode.MODE_A_PURE_RATCHET
+
     c_us = build_asset_config(p_us, vcfg)
     assert c_us.asset_class == AssetClass.INDEX_FUTURES
+    assert c_us.allowed_windows == (("09:31", "15:45"),)
     assert c_us.require_footprint is False
     assert c_us.eod_flatten_hhmm == "15:55"
 
     c_cry = build_asset_config(p_cry, vcfg)
     assert c_cry.asset_class == AssetClass.CRYPTO_PERP
-    assert c_cry.allowed_windows == (("08:00", "16:00"),)
+    assert c_cry.allowed_windows == (("00:00", "23:59"),)
+    assert c_cry.eod_flatten_hhmm == ""
     assert c_cry.climax_tr_atr_mult == 1.90
-    assert c_cry.hybrid_partial_r == 1.25
+    assert c_cry.hybrid_partial_r == 1.50
+    assert c_cry.stop_atr_mult == 2.80
+    assert c_cry.min_er10 == 0.55
+
+    # Verify M5 (300s) profile still receives the preserved M5 calibration
+    c_cry_m5 = build_asset_config(p_cry.model_copy(update={"primary_timeframe": 300}), vcfg)
+    assert c_cry_m5.allowed_windows == (("08:00", "16:00"),)
+    assert c_cry_m5.opening_range_bars == 1
+    assert c_cry_m5.max_cost_to_atr == 0.15
 
     c_vol = build_asset_config(p_vol, vcfg)
     assert c_vol.asset_class == AssetClass.SYNTHETIC_24_7
     assert c_vol.allowed_windows == (("00:00", "23:59"),)
     assert c_vol.eod_flatten_hhmm == ""
     assert c_vol.exit_mode == ExitMode.MODE_B_HYBRID_SCALP
-    assert c_vol.hybrid_partial_r == 1.75
-    assert c_vol.min_er10 == 0.50
+    assert c_vol.maker_only_entry is True
+    assert c_vol.passive_ttl_bars == 3
+    assert c_vol.hybrid_partial_r == 1.50
+    assert c_vol.min_er10 == 0.55
+    assert c_vol.max_vcr == 0.70
     assert c_vol.dead_money_bars == 0
     assert c_vol.trail_use_bound_anchor is False
     assert c_vol.trail_activation_r == 1.00
 
     c_cb = build_asset_config(p_cb, vcfg)
     assert c_cb.exit_mode == ExitMode.MODE_A_PURE_RATCHET
-    assert c_cb.min_tr_atr_mult == 1.40
+    assert c_cb.min_tr_atr_mult == 1.35
+    assert c_cb.max_tr_atr_mult == 2.50
     assert c_cb.max_vcr == 0.75
     assert c_cb.min_er10 == 0.50
+    assert c_cb.max_cost_to_atr == 0.24
     assert c_cb.dead_money_bars == 0
 
     # Verify parse_active_symbols captures broker-exact pip_size & volatility-tiered spreads (zero starved symbols)
@@ -151,22 +175,24 @@ def test_deriv_calibration_matrix_and_ohlc_fallback() -> None:
     assert b_rd.ema20 is None
 
     # Deriv OHLC-only candle builds Bar5m with has_volume=False and fires cleanly via TWAP fallback
+    # (M1 Volatility uses passive 3-bar retest; verify PLACE_PASSIVE_RETEST_LIMIT with 3-bar TTL)
     brain = VICE5Brain(c_vol, account_equity=10_000.0)
     brain.start_new_session(1000.0, 1000.0)
     base_ep = int(datetime(2026, 12, 15, 10, 0, tzinfo=UTC).timestamp())
-    for i in range(14):
+    for i in range(11):
         s = 1.0 if i % 2 == 0 else -1.0
-        c = Candle("R_100", 300, base_ep + i * 300, 1000.0 - s * 4, 1008.0, 992.0, 1000.0 + s * 4)
+        c = Candle("R_100", 60, base_ep + i * 60, 1000.0 - s * 4, 1008.0, 992.0, 1000.0 + s * 4)
         brain.on_bar_close(candle_to_bar5m(c, p_vol))
-    for i in range(14, 21):
+    for i in range(11, 21):
         s = 1.0 if i % 2 == 0 else -1.0
-        c = Candle("R_100", 300, base_ep + i * 300, 1000.0 - s * 0.4, 1001.2, 998.8, 1000.0 + s * 0.4)
+        c = Candle("R_100", 60, base_ep + i * 60, 1000.0 - s * 0.3, 1001.0, 999.0, 1000.0 + s * 0.3)
         brain.on_bar_close(candle_to_bar5m(c, p_vol))
-    # Bar-1 clean displacement thrust on OHLC-only feed (~1.8x ATR)
-    trig = Candle("R_100", 300, base_ep + 21 * 300, 1001.0, 1018.0, 1000.5, 1017.5)
+    # Bar-1 clean displacement thrust on OHLC-only feed (~1.9x ATR, VCR < 0.70, ER10 > 0.55)
+    trig = Candle("R_100", 60, base_ep + 21 * 60, 1000.8, 1013.5, 1000.5, 1013.2)
     dec = brain.on_bar_close(candle_to_bar5m(trig, p_vol))
-    assert dec.action == OrderAction.ENTER_MARKETABLE_LIMIT
+    assert dec.action == OrderAction.PLACE_PASSIVE_RETEST_LIMIT, dec.reason_codes
     assert dec.diagnostics["has_volume"] == 0.0
+    assert brain.pending_order is not None and brain.pending_order.bars_remaining == 3
 
 
 @pytest.mark.asyncio
@@ -385,3 +411,90 @@ async def test_railway_volume_persistence_and_restart_recovery(tmp_path, monkeyp
         assert len(orch2.storage.load_open_positions()) == 0
     finally:
         orch2.storage.close()
+
+
+@pytest.mark.asyncio
+async def test_m1_overnight_eod_wrap_opening_range_and_daily_reset_rollover(tmp_path) -> None:
+    """Verify M1 overnight EOD wrap (asia_oceania_OTC), 5-bar opening range, dynamic partial-R,
+    and clean settlement of open positions across discontinuous daily-reset rollovers."""
+    from bot.config.settings import ManagementSettings
+    from bot.notifications.formatter import build_trade_opened_bundle
+    from bot.strategy.signal_bridge import build_opened_signal_and_position
+    from bot.strategy.vice5_brain import Direction
+
+    vcfg = Vice5Settings(allow_ohlc_volume_fallback=True)
+    p_asia = SymbolProfile(symbol="OTC_N225", market="indices", submarket="asia_oceania_OTC")
+    b_asia = VICE5Brain(build_asset_config(p_asia, vcfg), account_equity=10_000.0)
+    assert b_asia.cfg.allowed_windows == (("19:05", "02:30"),)
+    assert b_asia.cfg.eod_flatten_hhmm == "03:00"
+    assert b_asia._is_eod_flatten("19:31") is False
+    assert b_asia._is_eod_flatten("23:59") is False
+    assert b_asia._is_eod_flatten("02:59") is False
+    assert b_asia._is_eod_flatten("03:00") is True
+    assert b_asia._is_eod_flatten("12:00") is True
+    assert b_asia._is_eod_flatten("19:05") is False
+
+    # Overnight Asia session anchor stays constant across 00:00 UTC in EDT (summer)
+    ep_edt_before = int(datetime(2026, 7, 15, 23, 30, tzinfo=UTC).timestamp())  # 19:30 EDT
+    ep_edt_after = int(datetime(2026, 7, 16, 1, 0, tzinfo=UTC).timestamp())     # 21:00 EDT
+    assert session_key_for_bar(ep_edt_before, AssetClass.INDEX_FUTURES, submarket="asia_oceania_OTC") == (
+        session_key_for_bar(ep_edt_after, AssetClass.INDEX_FUTURES, submarket="asia_oceania_OTC")
+    )
+
+    # 5-bar M1 opening range accumulates bars 1..5 and locks on bar 6
+    b_asia.start_new_session(100.0, 100.0)
+    for i, (h, lo) in enumerate([(101, 99), (103, 100), (102, 98), (104, 101), (102, 99.5), (120, 80)], start=1):
+        b_asia.warmup_bar(Bar5m(f"2026-12-15T19:0{i}:00-05:00", f"19:0{i}", 100.0, float(h), float(lo), 100.0, 0.0, has_volume=False))
+    assert b_asia.opening_range_high == 104.0
+    assert b_asia.opening_range_low == 98.0
+
+    # Dynamic hybrid_partial_r (1.75R) + passive_ttl_bars (4) rendered accurately
+    cfg_dyn = replace(PRESET_CONFIGS["US_EQUITY_SIP"], exit_mode=ExitMode.MODE_B_HYBRID_SCALP, hybrid_partial_r=1.75, passive_ttl_bars=4)
+    b_dyn = VICE5Brain(cfg_dyn, account_equity=100_000.0)
+    b_dyn.start_new_session(100.0, 100.0)
+    bar0 = Bar5m("2026-12-15T09:45:00-05:00", "09:45", 100.0, 102.0, 99.8, 101.8, 2000.0)
+    b_dyn.warmup_bar(bar0)
+    b_dyn.position = b_dyn._open_position(Direction.LONG, 101.0, 99.0, 100.5, 99.2, 10.0, bar0)
+    from bot.strategy.vice5_brain import EngineState, SignalDecision
+    b_dyn.state = EngineState.IN_POSITION
+    dec_part = b_dyn.on_bar_close(Bar5m("2026-12-15T09:46:00-05:00", "09:46", 101.5, 104.8, 101.4, 104.6, 2000.0))
+    assert dec_part.action == OrderAction.SCALE_OUT_PARTIAL
+    assert "HYBRID_PARTIAL_1.75R_FILLED" in dec_part.reason_codes
+    assert dec_part.diagnostics["hybrid_partial_r"] == 1.75
+    fake_entry_dec = SignalDecision(bar0.timestamp_et, "NVDA", EngineState.PENDING_RETEST_LIMIT, OrderAction.PLACE_PASSIVE_RETEST_LIMIT, Direction.LONG, ["VICE5_BAR1_PASSIVE_LIMIT_ROUTED"], limit_price=101.0, stop_loss=99.0, qty=10.0)
+    sig, pos, ms = build_opened_signal_and_position(b_dyn, fake_entry_dec, bar0, timeframe_sec=60)
+    bundle = build_trade_opened_bundle(pos, sig, ms, SymbolProfile(symbol="NVDA", description="NVIDIA"), ManagementSettings(), 0.0075)
+    assert "4-BAR TTL" in str(bundle.slack_blocks)
+    assert "+1.75R" in bundle.reddit_markdown
+    assert "PASSIVE LIMIT" in bundle.gchat_text
+
+    # Daily-reset rollover settles active position cleanly (no orphan left in SQLite!)
+    settings = EngineSettings(
+        vice5=Vice5Settings(account_equity=10_000.0, release_all_valid_signals=True),
+        storage=StorageSettings(sqlite_path=str(tmp_path / "rd.db")),
+        logging=LoggingSettings(json_log_path=str(tmp_path / "rd.jsonl"), text_log_path=str(tmp_path / "rd.log")),
+        notifications=NotificationSettings(slack_enabled=False, gchat_enabled=False, reddit_enabled=False, reddit_outbox_dir=str(tmp_path / "rd_red")),
+    )
+    orch = VICE5Orchestrator(settings)
+    try:
+        p_rd = SymbolProfile(symbol="RDBULL", submarket="random_daily", primary_timeframe=60)
+        b_rd = orch.get_or_create_brain(p_rd, reference_price=1100.0)
+        ep1 = int(datetime(2026, 12, 14, 23, 58, tzinfo=UTC).timestamp())
+        ep2 = int(datetime(2026, 12, 15, 0, 0, tzinfo=UTC).timestamp())
+        orch.hydrate_candles(p_rd, [Candle("RDBULL", 60, ep1, 1098.0, 1102.0, 1097.0, 1100.0)])
+        bar_pre = candle_to_bar5m(Candle("RDBULL", 60, ep1, 1098.0, 1102.0, 1097.0, 1100.0), p_rd)
+        b_rd.position = b_rd._open_position(Direction.LONG, 1090.0, 1080.0, 1092.0, 1085.0, 1.0, bar_pre)
+        b_rd.state = EngineState.IN_POSITION
+        edec = SignalDecision(bar_pre.timestamp_et, "RDBULL", EngineState.IN_POSITION, OrderAction.ENTER_MARKETABLE_LIMIT, Direction.LONG, ["VICE5_BAR1_IGNITION_CONFIRMED"], limit_price=1090.0, stop_loss=1080.0, qty=1.0)
+        _, rd_pos, _ = build_opened_signal_and_position(b_rd, edec, bar_pre, timeframe_sec=60)
+        orch.active_positions["RDBULL"] = rd_pos
+        orch.storage.upsert_position(rd_pos)
+
+        # Midnight UTC reset from 1100 -> 1000 must close the trade at prev_close (1100, +1.0R) and leave 0 open!
+        await orch.process_closed_candle(Candle("RDBULL", 60, ep2, 1000.0, 1002.0, 999.0, 1001.0), p_rd)
+        assert "RDBULL" not in orch.active_positions
+        assert len(orch.storage.load_open_positions()) == 0
+        closed = orch.storage.load_closed_trades(symbol="RDBULL")
+        assert len(closed) == 1 and closed[0].exit == pytest.approx(1100.0) and closed[0].r_multiple == pytest.approx(1.0)
+    finally:
+        orch.storage.close()

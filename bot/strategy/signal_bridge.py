@@ -85,7 +85,8 @@ def compute_vice5_display_confidence(diagnostics: dict[str, float]) -> float:
     er_score = min(1.0, max(0.0, (er10 - 0.35) / 0.45))
     vcr_score = min(1.0, max(0.0, (0.95 - vcr) / 0.45))
     body_score = min(1.0, max(0.0, (body_ratio - 0.55) / 0.40))
-    cost_score = min(1.0, max(0.0, (0.10 - cost_in_r) / 0.10))
+    cost_cap = max(0.10, float(diagnostics.get("max_cost_in_r", 0.18)))
+    cost_score = min(1.0, max(0.0, (cost_cap - cost_in_r) / cost_cap))
     vol_score = min(1.0, max(0.0, (rvol - 1.25) / 1.75)) if has_vol else 0.65
 
     weighted = (
@@ -225,16 +226,20 @@ def build_opened_signal_and_position(
         sign = 1.0 if t_dir == TradeDirection.BUY else -1.0
         partial_tp = brain._round_tick(entry_px + sign * brain.cfg.hybrid_partial_r * risk_dist)
 
+    ttl_bars = max(1, brain.cfg.passive_ttl_bars)
+    partial_r = brain.cfg.hybrid_partial_r
+    partial_r_txt = f"+{partial_r:g}R"
     meta = {
         "engine": "vice5",
         "order_action": decision.action.value,
-        "entry_order_type": "PASSIVE RETEST LIMIT (2-BAR TTL)" if is_passive else "MARKETABLE LIMIT",
+        "entry_order_type": f"PASSIVE RETEST LIMIT ({ttl_bars}-BAR TTL)" if is_passive else "MARKETABLE LIMIT",
         "exit_mode": eff_mode.value,
         "exit_mode_label": (
-            "Mode B · 50% @ +1.5R + Ratchet"
+            f"Mode B · 50% @ {partial_r_txt} + Ratchet"
             if eff_mode == ExitMode.MODE_B_HYBRID_SCALP
             else "Mode A · Pure VWAP/Chandelier Ratchet"
         ),
+        "hybrid_partial_r": partial_r,
         "limit_price": decision.limit_price,
         "partial_tp_1_5r": partial_tp,
         "sl_atr_multiple": round(sl_atr_mult, 2),
@@ -244,7 +249,7 @@ def build_opened_signal_and_position(
         "slot_hhmm": bar.slot_hhmm,
         "reason_codes": list(decision.reason_codes),
         "diagnostics": dict(decision.diagnostics),
-        "pending_ttl_bars": 2 if is_passive else 0,
+        "pending_ttl_bars": ttl_bars if is_passive else 0,
     }
 
     sig = TradeSignal(
@@ -310,6 +315,7 @@ def build_opened_signal_and_position(
             "engine": "vice5",
             "order_action": decision.action.value,
             "exit_mode": eff_mode.value,
+            "hybrid_partial_r": partial_r,
             "limit_price": decision.limit_price,
             "qty_initial": qty,
             "qty_remaining": qty,
@@ -426,8 +432,18 @@ def build_management_event_from_decision(
     if decision.action == OrderAction.SCALE_OUT_PARTIAL:
         action = ManagementAction.REDUCE
         target_stage = TradeStage.PROFIT_PROTECTION
-        reduce_frac = 0.50
-        reason = "hybrid_partial_1.5r_and_runner_breakeven"
+        reduce_frac = (
+            round(float(decision.qty) / brain_pos.qty_initial, 4)
+            if (decision.qty is not None and brain_pos is not None and brain_pos.qty_initial > 0)
+            else 0.50
+        )
+        partial_r = float(
+            decision.diagnostics.get(
+                "hybrid_partial_r",
+                position.metadata.get("hybrid_partial_r", 1.5),
+            )
+        )
+        reason = f"hybrid_partial_{partial_r:g}r_and_runner_breakeven"
     elif decision.action == OrderAction.UPDATE_STOP:
         new_stop = float(decision.stop_loss if decision.stop_loss is not None else position.current_stop)
         locked_r = position.r_for_price(new_stop)
@@ -466,7 +482,7 @@ def build_management_event_from_decision(
         position.bars_held = brain_pos.bars_held
 
     return ManagementEvent(
-        event_id=f"ev-{position.trade_id}-{decision.action.value.lower()}-{bar.slot_hhmm.replace(':', '')}",
+        event_id=f"ev-{position.trade_id}-{decision.action.value.lower()}-{ts_utc.strftime('%Y%m%d%H%M')}",
         trade_id=position.trade_id,
         timestamp=ts_utc,
         stage_before=stage_before,

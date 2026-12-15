@@ -130,6 +130,8 @@ class AssetConfig:
     dead_money_bars: int = 7               # 35 minutes without reaching +0.50R
     dead_money_min_r: float = 0.50
     max_marketable_slip_ticks: int = 2
+    passive_ttl_bars: int = 2              # Bars a passive retest limit stays active before expiring
+    opening_range_bars: int = 1            # Bars forming initial opening range (1 on M5, 5 on M1)
     require_footprint: bool = False
     maker_only_entry: bool = False         # Force passive limit entries (e.g., crypto perp)
     # Optional Broker / Operational Flags (defaults preserve strict institutional spec)
@@ -456,7 +458,17 @@ class VICE5Brain:
         return False
 
     def _is_eod_flatten(self, hhmm: str) -> bool:
-        return bool(self.cfg.eod_flatten_hhmm) and hhmm >= self.cfg.eod_flatten_hhmm
+        eod = self.cfg.eod_flatten_hhmm
+        if not eod:
+            return False
+        # Overnight-wrapping sessions (e.g., Asia/Oceania 19:05-02:30 ET with eod="03:00")
+        # must flatten in the morning leg [eod, wrap_start) rather than immediately after wrap_start.
+        wrap_starts = [start for start, end in self.cfg.allowed_windows if start > end]
+        if wrap_starts:
+            earliest_start = min(wrap_starts)
+            if eod < earliest_start:
+                return eod <= hhmm < earliest_start
+        return hhmm >= eod
 
     def _size_position(self, stop_dist: float) -> float:
         risk_dollars = self.equity * self.cfg.risk_pct_per_trade
@@ -481,10 +493,14 @@ class VICE5Brain:
         self.vol_hist.append(bar.volume)
         self.session_bar_count += 1
 
-        # Capture first 5-minute Opening Range
-        if self.session_bar_count == 1:
-            self.opening_range_high = bar.high
-            self.opening_range_low = bar.low
+        # Capture Opening Range (first 1 bar on M5, first 5 bars on M1 = 09:30-09:35 ET)
+        if self.session_bar_count <= max(1, self.cfg.opening_range_bars):
+            self.opening_range_high = (
+                bar.high if self.opening_range_high is None else max(self.opening_range_high, bar.high)
+            )
+            self.opening_range_low = (
+                bar.low if self.opening_range_low is None else min(self.opening_range_low, bar.low)
+            )
 
         # Session Anchored VWAP (HLC/3) — falls back cleanly to Session TWAP on OHLC-only feeds
         typical = (bar.high + bar.low + bar.close) / 3.0
@@ -709,19 +725,21 @@ class VICE5Brain:
                     if pos.direction == Direction.LONG
                     else min(pos.current_stop, pos.entry_price)
                 )
+                partial_tag = f"HYBRID_PARTIAL_{self.cfg.hybrid_partial_r:g}R_FILLED"
                 return SignalDecision(
                     timestamp_et=bar.timestamp_et,
                     symbol=self.cfg.symbol,
                     state=self.state,
                     action=OrderAction.SCALE_OUT_PARTIAL,
                     direction=pos.direction,
-                    reason_codes=["HYBRID_PARTIAL_1.5R_FILLED", "RUNNER_STOP_MOVED_TO_BE"],
+                    reason_codes=[partial_tag, "RUNNER_STOP_MOVED_TO_BE"],
                     limit_price=tgt,
                     stop_loss=pos.current_stop,
                     qty=scale_qty,
                     diagnostics={
                         "qty_remaining": pos.qty_remaining,
                         "locked_r": round(pos.realized_r, 3),
+                        "hybrid_partial_r": self.cfg.hybrid_partial_r,
                     },
                 )
 
@@ -1187,6 +1205,7 @@ class VICE5Brain:
             "chop14": round(f["chop14"], 2),
             "cost_to_atr": round(cost_to_atr, 3),
             "cost_in_r": round(cost_in_r, 3),
+            "max_cost_in_r": round(self.cfg.max_cost_in_r, 3),
             "atr14_prev": round(f["atr14_prev"], 6),
             "vwap": round(f["vwap"], 6),
             "upper_bound": round(f["upper_bound"], 6),
@@ -1206,7 +1225,7 @@ class VICE5Brain:
                 initial_stop=initial_stop,
                 box_high=f["box_high"],
                 box_low=f["box_low"],
-                bars_remaining=2,
+                bars_remaining=max(1, self.cfg.passive_ttl_bars),
                 trigger_bar_ts=bar.timestamp_et,
             )
             self.state = EngineState.PENDING_RETEST_LIMIT

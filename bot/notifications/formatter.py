@@ -415,6 +415,7 @@ _EXIT_LABEL: dict[ExitReason, str] = {
     ExitReason.HARD_INVALIDATION: "🚨 Hard invalidation",
     ExitReason.TAKE_PROFIT: "🎯 Target reached",
     ExitReason.EOD_FLATTEN: "🕒 Session EOD flatten",
+    ExitReason.RISK_CIRCUIT_BREAKER: "🚨 Risk circuit breaker",
 }
 
 
@@ -425,7 +426,8 @@ def _ladder_rows(
 ) -> list[tuple[str, float, str]]:
     rows: list[tuple[str, float, str]] = [("ENTRY", entry, "0.0R"), ("STOP", sl, "-1.0R")]
     for label, price, r in targets:
-        rows.append((label, price, f"+{r:.1f}R"))
+        r_fmt = f"+{r:.1f}R" if abs(r * 10 - round(r * 10)) < 1e-6 else f"+{r:.2f}R"
+        rows.append((label, price, r_fmt))
     rows.sort(key=lambda row: row[1], reverse=True)
     return rows
 
@@ -476,14 +478,25 @@ def build_trade_opened_bundle(
             targets.append(("TARGET", tp_px, rr_val))
         else:
             estimated = True
+            tp1_r = management_cfg.profit_lock_trigger_r
+            tp2_r = management_cfg.strong_profit_trigger_r
+            tp3_r = management_cfg.runner_trigger_r
+            if signal.metadata.get("engine") == "vice5" and signal.metadata.get("exit_mode") == "MODE_B_HYBRID_SCALP":
+                raw_pr = signal.metadata.get("hybrid_partial_r")
+                if raw_pr is not None and float(raw_pr) > 0:
+                    tp2_r = float(raw_pr)
+                    if tp1_r >= tp2_r:
+                        tp1_r = round(tp2_r * 0.65, 2)
+                    if tp3_r <= tp2_r:
+                        tp3_r = round(tp2_r + 0.75, 2)
             for label, r_mult in (
-                ("TP1", management_cfg.profit_lock_trigger_r),
-                ("TP2", management_cfg.strong_profit_trigger_r),
-                ("TP3", management_cfg.runner_trigger_r),
+                ("TP1", tp1_r),
+                ("TP2", tp2_r),
+                ("TP3", tp3_r),
             ):
                 targets.append((label, _price_at_r(entry, risk_dist, position.direction, r_mult), r_mult))
             tp_px = targets[-1][1]
-            rr_val = management_cfg.runner_trigger_r
+            rr_val = tp3_r
 
     title = (
         f"{emoji} {dir_label} · {desc} ({position.symbol}) · {tf_code}"
@@ -503,8 +516,10 @@ def build_trade_opened_bundle(
     is_passive_retest = is_vice5 and vice5_order_action == "PLACE_PASSIVE_RETEST_LIMIT"
     vice5_diag = signal.metadata.get("diagnostics") if is_vice5 and isinstance(signal.metadata.get("diagnostics"), dict) else {}
     vice5_exit_label = str(signal.metadata.get("exit_mode_label", "")) if is_vice5 else ""
+    ttl_bars = max(1, int(signal.metadata.get("pending_ttl_bars", 2) or 2))
+    ttl_min_txt = f"{ttl_bars}-bar TTL"
     entry_exec_label = (
-        "Passive Limit (2-bar TTL)"
+        f"Passive Limit ({ttl_min_txt})"
         if is_passive_retest
         else ("Marketable Limit" if is_vice5 else "Market")
     )
@@ -604,7 +619,7 @@ def build_trade_opened_bundle(
             _rt_tag("VICE-5", "indigo", bold=True),
             _rt_text(" "),
             _rt_tag(
-                "PASSIVE LIMIT · 2-BAR TTL" if is_passive_retest else "MARKETABLE LIMIT",
+                f"PASSIVE LIMIT · {ttl_bars}-BAR TTL" if is_passive_retest else "MARKETABLE LIMIT",
                 "orange" if is_passive_retest else "blue",
                 bold=True,
             ),
@@ -722,7 +737,7 @@ def build_trade_opened_bundle(
     # ---- Google Chat (MD3 Multi-Column Cards v2 + compact push text) ----
     gchat_sub_bits = [tf_code]
     if is_vice5:
-        gchat_sub_bits.append("VICE-5 PASSIVE LIMIT (2-BAR TTL)" if is_passive_retest else "VICE-5 BAR-1")
+        gchat_sub_bits.append(f"VICE-5 PASSIVE LIMIT ({ttl_bars}-BAR TTL)" if is_passive_retest else "VICE-5 BAR-1")
         if vice5_exit_label:
             gchat_sub_bits.append(vice5_exit_label)
     elif is_et2:
@@ -857,8 +872,10 @@ def build_trade_opened_bundle(
 
     gchat_text_parts = [
         f"{emoji} {dir_label} · {desc} ({position.symbol}) · {tf_code}",
-        f"Entry {entry_px} · SL {format_price(sl)}",
     ]
+    if is_vice5:
+        gchat_text_parts.append("PASSIVE LIMIT" if is_passive_retest else "VICE-5")
+    gchat_text_parts.append(f"Entry {entry_px} · SL {format_price(sl)}")
     if tp_px is not None and rr_txt:
         gchat_text_parts.append(f"{'Est. TP' if estimated else 'TP'} {format_price(tp_px)} ({rr_txt})")
     if has_strength:
@@ -935,13 +952,20 @@ def build_management_comment_bundle(
         if action == ManagementAction.REDUCE and "locked_r" in event.decision.inputs
         else None
     )
+    partial_pct = max(1, round((event.decision.reduce_fraction or 0.50) * 100))
+    partial_tgt_r = (
+        float(event.decision.inputs["hybrid_partial_r"])
+        if action == ManagementAction.REDUCE and "hybrid_partial_r" in event.decision.inputs
+        else None
+    )
+    partial_scope = f"{partial_pct}% @ +{partial_tgt_r:g}R" if partial_tgt_r is not None else f"{partial_pct}% scaled out"
     partial_note_md = (
-        f" · Banked **`{partial_banked_r:+.2f}R`** (50% scaled out)"
+        f" · Banked **`{partial_banked_r:+.2f}R`** ({partial_scope})"
         if partial_banked_r is not None
         else ""
     )
     partial_note_plain = (
-        f" · Banked {partial_banked_r:+.2f}R (50% scaled out)"
+        f" · Banked {partial_banked_r:+.2f}R ({partial_scope})"
         if partial_banked_r is not None
         else ""
     )
@@ -1048,7 +1072,7 @@ def build_management_comment_bundle(
                                                     "NEW STOP",
                                                     f"{_gchat_esc(old_px)} ➜ {_gchat_font(new_px, gchat_lock_color, bold=True)}",
                                                     (
-                                                        f"Locked {locked:+.2f}R · Banked {partial_banked_r:+.2f}R (50%)"
+                                                        f"Locked {locked:+.2f}R · Banked {partial_banked_r:+.2f}R ({partial_scope})"
                                                         if partial_banked_r is not None
                                                         else f"Locked {locked:+.2f}R"
                                                     ),
@@ -1434,7 +1458,7 @@ def build_trade_closed_comment_bundle(
 
 _PENDING_REASON_LABEL: dict[str, str] = {
     "PASSIVE_RETEST_LIMIT_FILLED": "Retest limit filled · position active",
-    "PASSIVE_RETEST_TTL_EXPIRED": "Unfilled after 2-bar TTL · expired cleanly",
+    "PASSIVE_RETEST_TTL_EXPIRED": "Unfilled within TTL · expired cleanly",
     "PASSIVE_RETEST_CANCELLED_SESSION_OR_NEWS": "Cancelled at session close or macro blackout",
     "PASSIVE_RETEST_CANCELLED_INSUFFICIENT_EQUITY": "Cancelled · below min unit size",
 }

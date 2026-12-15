@@ -137,6 +137,24 @@ class SQLiteStorageEngine:
         )
         self._conn.commit()
 
+    def prune_old_decisions(self, *, keep_no_action_rows: int = 200_000) -> int:
+        """Retain all actionable decisions permanently while bounding routine NO_ACTION audit rows."""
+        if keep_no_action_rows <= 0:
+            return 0
+        row = self._conn.execute(
+            "SELECT MAX(id) AS mx FROM signal_decisions"
+        ).fetchone()
+        max_id = int(row["mx"]) if (row is not None and row["mx"] is not None) else 0
+        cutoff = max_id - keep_no_action_rows
+        if cutoff <= 0:
+            return 0
+        cur = self._conn.execute(
+            "DELETE FROM signal_decisions WHERE id <= ? AND action = 'NO_ACTION'",
+            (cutoff,),
+        )
+        self._conn.commit()
+        return cur.rowcount
+
     def close(self) -> None:
         self._conn.close()
 

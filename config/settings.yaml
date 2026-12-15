@@ -13,7 +13,7 @@ deriv:
   reconnect_base_sec: 2.0
   reconnect_max_sec: 60.0
   max_requests_per_sec: 3.0
-  history_candles: 1500
+  history_candles: 2000
 
 vice5:
   account_equity: 10000.0

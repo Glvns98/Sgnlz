@@ -46,6 +46,7 @@ from bot.strategy.calendar import (
     EconomicCalendar,
     SessionTracker,
     bar_close_et,
+    parse_et_timestamp,
     session_key_for_bar,
 )
 from bot.strategy.calibration import build_asset_config, candle_to_bar5m
@@ -60,6 +61,7 @@ from bot.strategy.signal_bridge import (
 from bot.strategy.vice5_brain import (
     AssetConfig,
     Bar5m,
+    Direction,
     OrderAction,
     SignalDecision,
     VICE5Brain,
@@ -121,6 +123,7 @@ class VICE5Orchestrator:
         self.profiles: dict[str, SymbolProfile] = dict(settings.symbols)
         self.brains: dict[str, VICE5Brain] = {}
         self.active_positions: dict[str, Position] = {}
+        self._cached_sigma_symbols: set[str] = set()
         self._halted_notified_session: dict[str, str] = {}
         self._symbol_backoff_until: dict[str, float] = {}
         self._stop_event = asyncio.Event()
@@ -153,6 +156,7 @@ class VICE5Orchestrator:
         cached_sigma = self.storage.load_noise_sigma(profile.symbol)
         if cached_sigma:
             brain.preload_noise_sigma(cached_sigma)
+            self._cached_sigma_symbols.add(profile.symbol)
         self.brains[profile.symbol] = brain
         self.profiles[profile.symbol] = profile
         return brain
@@ -214,8 +218,9 @@ class VICE5Orchestrator:
             self.session_tracker.record_close(profile.symbol, candle.close)
 
         sigma = brain.export_noise_sigma()
-        if sigma:
+        if sigma and profile.symbol not in self._cached_sigma_symbols:
             self.storage.save_noise_sigma(profile.symbol, sigma)
+            self._cached_sigma_symbols.add(profile.symbol)
         return brain
 
     async def process_closed_candle(
@@ -240,12 +245,41 @@ class VICE5Orchestrator:
         )
         _, _, dt_et = bar_close_et(candle.epoch, candle.timeframe_sec)
         if rolled:
-            sigma = brain.export_noise_sigma()
-            if sigma:
-                self.storage.save_noise_sigma(profile.symbol, sigma)
             is_half = self.calendar.is_half_day(dt_et, asset_class=asset_cls)
             is_daily_reset = profile.submarket.lower() in ("random_daily", "daily_reset")
             keep_open = brain.cfg.eod_flatten_hhmm == "" and not is_daily_reset
+            # Settle/cancel any position that cannot carry across session rollover (e.g. Daily Reset)
+            if not keep_open and profile.symbol in self.active_positions:
+                roll_bar = candle_to_bar5m(candle, profile, self.calendar)
+                if brain.position is not None:
+                    exit_px = (
+                        prev_close
+                        if (is_daily_reset and prev_close is not None)
+                        else candle.open
+                    )
+                    roll_dec = brain._close_position_r(
+                        exit_px,
+                        "EOD_FLATTEN",
+                        roll_bar,
+                    )
+                    self.storage.record_decision(roll_dec)
+                    await self._handle_full_exit(brain, roll_dec, roll_bar, profile)
+                elif brain.pending_order is not None:
+                    brain.pending_order = None
+                    cancel_dec = SignalDecision(
+                        roll_bar.timestamp_et,
+                        profile.symbol,
+                        brain.state,
+                        OrderAction.CANCEL_PENDING_LIMIT,
+                        Direction.FLAT,
+                        ["PASSIVE_RETEST_CANCELLED_SESSION_OR_NEWS"],
+                    )
+                    self.storage.record_decision(cancel_dec)
+                    await self._handle_passive_retest_cancelled(cancel_dec, profile)
+                else:
+                    orphan = self.active_positions.pop(profile.symbol, None)
+                    if orphan is not None:
+                        self.storage.delete_position(orphan.trade_id)
             brain.start_new_session(
                 session_open=candle.open,
                 prev_close=prev_close if prev_close is not None else candle.open,
@@ -253,8 +287,9 @@ class VICE5Orchestrator:
                 preserve_open_position=keep_open,
                 reset_price_continuity=is_daily_reset,
             )
-            if not keep_open:
-                self.active_positions.pop(profile.symbol, None)
+            sigma = brain.export_noise_sigma()
+            if sigma:
+                self.storage.save_noise_sigma(profile.symbol, sigma)
 
         bar = candle_to_bar5m(
             candle,
@@ -296,7 +331,11 @@ class VICE5Orchestrator:
 
         # Update active mark / MFE / MAE on open positions before formatting updates
         if prev_pos is not None and prev_pos.stage != TradeStage.PENDING:
-            ts_utc = datetime.now(UTC)
+            ts_utc = (
+                parse_et_timestamp(bar.timestamp_et).astimezone(UTC)
+                if bar.timestamp_et
+                else datetime.now(UTC)
+            )
             prev_pos.update_mark(bar.close, bar.high, bar.low, ts_utc, is_new_bar=True)
 
         # Dispatch EVERY actionable VICE-5 decision without filtering any valid signal
@@ -496,7 +535,7 @@ class VICE5Orchestrator:
             dedupe_key=f"vice5:partial:{pos.trade_id}:{bar.timestamp_et}",
             priority=AlertPriority.NOTICE,
             bundle=bundle,
-            label="partial_1_5r",
+            label=f"partial_{brain.cfg.hybrid_partial_r:g}r",
             reply_broadcast=self.settings.notifications.broadcast_management_updates,
         )
 
@@ -551,6 +590,8 @@ class VICE5Orchestrator:
             return
         if pos.stage == TradeStage.PENDING and "entry_price" in decision.diagnostics:
             pos.entry_price = float(decision.diagnostics["entry_price"])
+            if abs(pos.entry_price - pos.initial_stop) > 0:
+                pos.initial_risk_distance = abs(pos.entry_price - pos.initial_stop)
             pos.stage = TradeStage.ENTERED
         trade = build_closed_trade_from_decision(
             pos,
@@ -691,8 +732,8 @@ class VICE5Orchestrator:
         latest_candle: Candle,
     ) -> bool:
         """Restore a persisted open position if still valid for the active session."""
-        # If instrument flattens EOD, discard stale positions from previous sessions
-        if brain.cfg.eod_flatten_hhmm:
+        # If instrument flattens EOD or resets daily, discard stale positions from previous sessions
+        if brain.cfg.eod_flatten_hhmm or profile.submarket.lower() in ("random_daily", "daily_reset"):
             opened_ep = int(persisted.opened_at.timestamp())
             open_sess = session_key_for_bar(
                 opened_ep,
@@ -763,8 +804,9 @@ class VICE5Orchestrator:
             persisted_by_sym[saved_pos.symbol] = saved_pos
 
         logger.info(
-            "VICE-5 Engine booting | mode=%s | symbols=%d | persisted_open=%d | release_all_valid_signals=%s",
+            "VICE-5 Engine booting | mode=%s | tf=%ds | symbols=%d | persisted_open=%d | release_all_valid_signals=%s",
             self.settings.mode.value,
+            self.settings.deriv.timeframe_sec,
             len(active_profiles),
             len(persisted_by_sym),
             self.settings.vice5.release_all_valid_signals,
@@ -906,6 +948,7 @@ class VICE5Orchestrator:
                     continue
 
                 still_lagging = 0
+                sweep_started = time.monotonic()
                 now_ep = int(datetime.now(UTC).timestamp())
                 for profile in due_profiles:
                     if self._stop_event.is_set():
@@ -956,6 +999,19 @@ class VICE5Orchestrator:
                         still_lagging += 1
 
                 self._poll_sweeps += 1
+                sweep_elapsed = time.monotonic() - sweep_started
+                if sweep_elapsed > max(20.0, tf_sec * 0.85):
+                    logger.warning(
+                        "Slow poll sweep: %.1fs for %d symbols (tf=%ds, lagging=%d)",
+                        sweep_elapsed,
+                        len(due_profiles),
+                        tf_sec,
+                        still_lagging,
+                    )
+                if self._poll_sweeps % 720 == 0:
+                    pruned = self.storage.prune_old_decisions(keep_no_action_rows=200_000)
+                    if pruned > 0:
+                        logger.info("Pruned %d old routine NO_ACTION audit rows from SQLite", pruned)
                 if self._poll_sweeps % self.settings.vice5.rejection_audit_summary_every_sweeps == 0:
                     top_rej = list(self.storage.rejection_frequency_summary(limit=2000).items())[:5]
                     logger.info(

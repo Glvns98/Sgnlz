@@ -1809,13 +1809,13 @@ export async function handleCommentCommand(
       } else {
         const res = await scanSymbolFromSlack(token);
         reply = res
-          ? `### 🔎 Latest Live Strategy v3 Signal · ${res.name} (\`${res.symbol}\`)\n**${res.direction_hint}** @ \`${res.price_formatted}\` · Channel \`#${res.channel_name}\`\n\n${res.adaptation?.summary ?? ''}`
+          ? `### 🔎 Latest Live VICE-5 M1 Signal · ${res.name} (\`${res.symbol}\`)\n**${res.direction_hint}** @ \`${res.price_formatted}\` · Channel \`#${res.channel_name}\`\n\n${res.adaptation?.summary ?? ''}`
           : `No recent live signal found for \`${token}\` across the 12 market channels yet.`;
       }
     } else {
       const ov = await getLiveOverviewFromSlack();
       reply = [
-        '### 🛰️ Cerynaean Hind — Live Strategy v3 Status',
+        '### 🛰️ Cerynaean Hind — Live VICE-5 M1 Status',
         `- **Status:** 🟢 Live via Slack Relay (\`v3_regime\`) · Min Post Grade \`${ov.settings.min_grade}\``,
         `- **Recent Live Signals Indexed:** \`${ov.recent_signals.length}\` across **13 market channels**`,
         ...ov.recent_signals

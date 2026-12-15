@@ -1247,6 +1247,8 @@ function parsePythonScalpSignal(
 
   const isVice5Msg = /\bVICE-5\b/i.test(combinedPlain);
   const isPassiveLimitMsg = /\bPASSIVE\s+(?:RETEST\s+)?LIMIT\b/i.test(combinedPlain);
+  const ttlMatch = combinedPlain.match(/(\d+)-BAR\s+TTL/i);
+  const ttlLabel = ttlMatch ? `${ttlMatch[1]}-Bar TTL` : '2-Bar TTL';
   const vice5DiagMatch = combinedPlain.match(/VICE-5\s+(TR\s+[\d.]+[×x]\s*ATR[^\n]*)/i);
   const vice5Summary = vice5DiagMatch ? vice5DiagMatch[1].trim() : '';
 
@@ -1286,7 +1288,7 @@ function parsePythonScalpSignal(
     regime: isVice5Msg ? `⚡ ${tf} VICE-5` : `⚡ ${tf} Scalp`,
     trigger: isVice5Msg
       ? isPassiveLimitMsg
-        ? 'VICE-5 Passive Retest (2-Bar TTL)'
+        ? `VICE-5 Passive Retest (${ttlLabel})`
         : 'VICE-5 Bar-1 Ignition'
       : isEarlyTrendMsg
         ? `Early-Trend (${tf} Scalp)`
@@ -1295,7 +1297,7 @@ function parsePythonScalpSignal(
     tf,
     session: 'Live Deriv',
     timeUtc: timeUtc.slice(0, 16),
-    horizon: isPassiveLimitMsg ? 'Passive limit (2-bar TTL)' : 'Live until close',
+    horizon: isPassiveLimitMsg ? `Passive limit (${ttlLabel.toLowerCase()})` : 'Live until close',
     confluence: checksHdr,
     status: 'ACTIVE',
     rLabel: '',
