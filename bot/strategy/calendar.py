@@ -143,12 +143,12 @@ def session_key_for_bar(
     if asset_class == AssetClass.US_EQUITY or (
         asset_class == AssetClass.INDEX_FUTURES and submarket in ("", "americas_OTC")
     ):
-        _, slot_hhmm, close_et = bar_close_et(bar_open_epoch, timeframe_sec)
-        # Bars closing before 09:35 ET (i.e. opened before 09:30 ET) belong to the prior session
-        if slot_hhmm < "09:35":
-            prev_day = (close_et - timedelta(days=1)).strftime("%Y-%m-%d")
+        open_et = open_utc.astimezone(ET_TZ)
+        # Bars opened before 09:30 ET belong to the prior session (works for both 1m and 5m bars)
+        if open_et.strftime("%H:%M") < "09:30":
+            prev_day = (open_et - timedelta(days=1)).strftime("%Y-%m-%d")
             return f"ET:{prev_day}"
-        return f"ET:{close_et.strftime('%Y-%m-%d')}"
+        return f"ET:{open_et.strftime('%Y-%m-%d')}"
     return f"UTC:{open_utc.strftime('%Y-%m-%d')}"
 
 

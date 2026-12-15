@@ -103,7 +103,7 @@ def build_market_state_from_brain(
     brain: VICE5Brain,
     bar: Bar5m,
     *,
-    timeframe_sec: int = 300,
+    timeframe_sec: int = 60,
 ) -> MarketStateSnapshot:
     """Build a MarketStateSnapshot reflecting VICE-5's causal indicators for card formatters."""
     f = brain.last_features
@@ -184,7 +184,7 @@ def build_opened_signal_and_position(
     decision: SignalDecision,
     bar: Bar5m,
     *,
-    timeframe_sec: int = 300,
+    timeframe_sec: int = 60,
     trade_id: str | None = None,
 ) -> tuple[TradeSignal, Position, MarketStateSnapshot]:
     """

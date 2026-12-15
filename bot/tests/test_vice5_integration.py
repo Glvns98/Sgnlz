@@ -36,6 +36,7 @@ def test_et_dst_bar_close_slot_and_economic_calendar() -> None:
     assert slot_w == "09:35"
     assert "-05:00" in ts_w
     assert session_key_for_bar(open_winter, AssetClass.US_EQUITY) == "ET:2026-12-15"
+    assert session_key_for_bar(open_winter, AssetClass.US_EQUITY, timeframe_sec=60) == "ET:2026-12-15"
 
     # Summer (EDT, UTC-4): 13:30 UTC open -> 09:30 ET open -> 09:35 ET bar close!
     open_summer = int(datetime(2026, 7, 15, 13, 30, tzinfo=UTC).timestamp())
@@ -115,6 +116,7 @@ def test_deriv_calibration_matrix_and_ohlc_fallback() -> None:
         ]
     )
     assert parsed["RB100"].tick_size == 0.1
+    assert parsed["RB100"].primary_timeframe == 60
     assert parsed["R_10"].spread_bps == 0.20
     assert parsed["BOOM50"].spread_bps == 0.10
     assert parsed["JD10"].spread_bps == 0.22

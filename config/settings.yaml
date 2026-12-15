@@ -6,6 +6,7 @@ deriv:
   endpoint: wss://api.derivws.com/trading/v1/options/ws/public
   rest_base_url: https://api.derivws.com/trading/v1/options
   discover_all_symbols: true
+  timeframe_sec: 60
   poll_interval_sec: 10.0
   symbol_refresh_sec: 300.0
   ping_interval_sec: 25.0

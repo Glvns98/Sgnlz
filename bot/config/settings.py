@@ -44,6 +44,7 @@ class DerivSettings(BaseModel):
     endpoint: str = "wss://api.derivws.com/trading/v1/options/ws/public"
     rest_base_url: str = "https://api.derivws.com/trading/v1/options"
     discover_all_symbols: bool = True
+    timeframe_sec: int = Field(default=60, ge=60)
     poll_interval_sec: float = Field(default=10.0, ge=1.0)
     symbol_refresh_sec: float = Field(default=3600.0, ge=60.0)
     ping_interval_sec: float = Field(default=25.0, ge=5.0)
@@ -182,7 +183,7 @@ class SymbolProfile(BaseModel):
     market: str = "synthetic_index"
     submarket: str = "random_index"
     exchange_is_open: bool = True
-    primary_timeframe: int = Field(default=300, ge=60)
+    primary_timeframe: int = Field(default=60, ge=60)
     multiplier: float = Field(default=50.0, gt=0.0)
     atr_stop_multiple: float = Field(default=1.50, gt=0.5, le=10.0)
     scalp_take_profit_r: float = Field(default=1.50, gt=0.3, le=10.0)

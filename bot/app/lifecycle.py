@@ -780,11 +780,12 @@ class VICE5Orchestrator:
                 break
             if not profile.exchange_is_open:
                 continue
+            tf_sec = self.settings.deriv.timeframe_sec
             for attempt in range(2):
                 try:
                     hist = await self.market_data.bootstrap_history(
                         profile.symbol,
-                        300,
+                        tf_sec,
                         count=self.settings.deriv.history_candles,
                     )
                     if not hist:
@@ -810,9 +811,9 @@ class VICE5Orchestrator:
                             if catchup_bars:
                                 self.hydrate_candles(profile, catchup_bars)
                     else:
-                        # Evaluate the freshest closed bar live if it closed within the last 5m
+                        # Evaluate the freshest closed bar live if it closed within the last bar
                         latest = hist[-1]
-                        is_fresh = (now_ep - (latest.epoch + latest.timeframe_sec)) <= 300
+                        is_fresh = (now_ep - (latest.epoch + latest.timeframe_sec)) <= tf_sec
                         if is_fresh and len(hist) >= 22:
                             self.hydrate_candles(profile, hist[:-1])
                             await self.process_closed_candle(latest, profile)
@@ -853,21 +854,22 @@ class VICE5Orchestrator:
 
     async def _poll_loop(self) -> None:
         """
-        5-minute bar-close-aligned smart polling loop.
+        Bar-close-aligned smart polling loop using `settings.deriv.timeframe_sec`.
 
-        Wakes 2 seconds after each 5-minute UTC boundary (:00/:05/:10/...), sweeps ONLY
-        symbols whose latest closed bar trails the boundary, and runs up to 3 quick retry
-        passes for lagging feeds — cutting idle Deriv WS traffic by ~95% while minimizing
-        bar-close release latency.
+        Wakes 2 seconds after each UTC bar-close boundary, sweeps ONLY symbols whose latest
+        closed bar trails the boundary, and runs quick retry passes for lagging feeds.
         """
+        tf_sec = self.settings.deriv.timeframe_sec
+        max_retries = 2 if tf_sec <= 60 else 3
+        retry_delay = 2.0 if tf_sec <= 60 else 4.0
         last_swept_target_epoch: int = -1
         retry_passes_for_target: int = 0
 
         while not self._stop_event.is_set():
             try:
                 now_sec = time.time()
-                boundary_close = (int(now_sec) // 300) * 300
-                target_open_epoch = boundary_close - 300
+                boundary_close = (int(now_sec) // tf_sec) * tf_sec
+                target_open_epoch = boundary_close - tf_sec
                 grace_target_ts = boundary_close + 2.0
 
                 if now_sec < grace_target_ts:
@@ -895,11 +897,11 @@ class VICE5Orchestrator:
                     if p.enabled
                     and p.exchange_is_open
                     and now_mono >= self._symbol_backoff_until.get(p.symbol, 0.0)
-                    and (self.market_data.last_closed_epoch(p.symbol, 300) or 0) < target_open_epoch
+                    and (self.market_data.last_closed_epoch(p.symbol, tf_sec) or 0) < target_open_epoch
                 ]
 
                 if not due_profiles:
-                    next_wake = (boundary_close + 300) + 2.0
+                    next_wake = (boundary_close + tf_sec) + 2.0
                     await self._sleep_interruptible(max(1.0, next_wake - time.time()))
                     continue
 
@@ -913,12 +915,12 @@ class VICE5Orchestrator:
                         if profile.symbol not in self.brains:
                             hist = await self.market_data.bootstrap_history(
                                 profile.symbol,
-                                300,
+                                tf_sec,
                                 count=self.settings.deriv.history_candles,
                             )
                             if hist:
                                 latest = hist[-1]
-                                is_fresh = (now_ep - (latest.epoch + latest.timeframe_sec)) <= 300
+                                is_fresh = (now_ep - (latest.epoch + latest.timeframe_sec)) <= tf_sec
                                 if is_fresh and len(hist) >= 22:
                                     self.hydrate_candles(profile, hist[:-1])
                                     await self.process_closed_candle(latest, profile)
@@ -933,7 +935,7 @@ class VICE5Orchestrator:
 
                         newly_closed, _ = await self.market_data.poll_candles_and_forming(
                             profile.symbol,
-                            300,
+                            tf_sec,
                             count=5,
                         )
                     except DerivAPIError as exc:
@@ -950,14 +952,15 @@ class VICE5Orchestrator:
                     for closed_candle in newly_closed:
                         await self.process_closed_candle(closed_candle, profile)
 
-                    if (self.market_data.last_closed_epoch(profile.symbol, 300) or 0) < target_open_epoch:
+                    if (self.market_data.last_closed_epoch(profile.symbol, tf_sec) or 0) < target_open_epoch:
                         still_lagging += 1
 
                 self._poll_sweeps += 1
                 if self._poll_sweeps % self.settings.vice5.rejection_audit_summary_every_sweeps == 0:
                     top_rej = list(self.storage.rejection_frequency_summary(limit=2000).items())[:5]
                     logger.info(
-                        "VICE-5 Heartbeat | sweeps=%d | symbols=%d | open=%d | decisions=%d | released=%d | top_codes=%s",
+                        "VICE-5 Heartbeat | tf=%ds | sweeps=%d | symbols=%d | open=%d | decisions=%d | released=%d | top_codes=%s",
+                        tf_sec,
                         self._poll_sweeps,
                         len(self.brains),
                         len(self.active_positions),
@@ -967,10 +970,10 @@ class VICE5Orchestrator:
                     )
 
                 retry_passes_for_target += 1
-                if still_lagging > 0 and retry_passes_for_target < 3:
-                    await self._sleep_interruptible(4.0)
+                if still_lagging > 0 and retry_passes_for_target < max_retries:
+                    await self._sleep_interruptible(retry_delay)
                 else:
-                    next_wake = (boundary_close + 300) + 2.0
+                    next_wake = (boundary_close + tf_sec) + 2.0
                     await self._sleep_interruptible(max(1.0, next_wake - time.time()))
             except asyncio.CancelledError:
                 raise
