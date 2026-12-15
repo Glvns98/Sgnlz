@@ -904,10 +904,33 @@ class VICE5Orchestrator:
                     continue
 
                 still_lagging = 0
+                now_ep = int(datetime.now(UTC).timestamp())
                 for profile in due_profiles:
                     if self._stop_event.is_set():
                         break
                     try:
+                        # Lazy causal hydration for exchanges that were closed at boot (e.g., US/EU OTC opens)
+                        if profile.symbol not in self.brains:
+                            hist = await self.market_data.bootstrap_history(
+                                profile.symbol,
+                                300,
+                                count=self.settings.deriv.history_candles,
+                            )
+                            if hist:
+                                latest = hist[-1]
+                                is_fresh = (now_ep - (latest.epoch + latest.timeframe_sec)) <= 300
+                                if is_fresh and len(hist) >= 22:
+                                    self.hydrate_candles(profile, hist[:-1])
+                                    await self.process_closed_candle(latest, profile)
+                                else:
+                                    self.hydrate_candles(profile, hist)
+                                logger.info(
+                                    "Lazy-hydrated newly opened symbol %s (%d bars)",
+                                    profile.symbol,
+                                    len(hist),
+                                )
+                            continue
+
                         newly_closed, _ = await self.market_data.poll_candles_and_forming(
                             profile.symbol,
                             300,
