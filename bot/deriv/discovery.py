@@ -246,6 +246,29 @@ def gchat_channel_key_for_profile(profile: SymbolProfile) -> str:
     return routing_for(profile.market, profile.submarket).channel_key
 
 
+def _tiered_friction_for_symbol(symbol: str, submarket: str, route: SubmarketRouting) -> tuple[float, float]:
+    """Scale synthetic spread/slippage realistically by volatility tier so low-vol indices aren't starved."""
+    sym = symbol.upper()
+    sub = submarket.lower()
+    if sub == "random_index":
+        if sym in ("R_10", "1HZ10V", "1HZ15V"):
+            return 0.20, 0.05
+        if sym in ("R_25", "1HZ25V", "1HZ30V"):
+            return 0.40, 0.10
+    elif sub == "crash_index":
+        if sym in (
+            "BOOM50", "BOOM99", "BOOM100", "BOOM150N", "BOOM200",
+            "CRASH50", "CRASH99", "CRASH100", "CRASH150N", "CRASH200",
+        ):
+            return 0.10, 0.03
+    elif sub == "jump_index":
+        if sym == "JD10":
+            return 0.22, 0.06
+        if sym == "JD25":
+            return 0.50, 0.15
+    return route.spread_bps, route.slippage_bps
+
+
 def parse_active_symbols(
     raw_symbols: list[dict[str, Any]],
     overrides: dict[str, SymbolProfile] | None = None,
@@ -271,6 +294,7 @@ def parse_active_symbols(
         raw_pip = item.get("pip_size") or item.get("pip")
         pip_size = float(raw_pip) if (raw_pip is not None and float(raw_pip) > 0.0) else None
         route = routing_for(market, submarket)
+        spread_bps, slippage_bps = _tiered_friction_for_symbol(symbol, submarket, route)
 
         if symbol in override_map:
             base = override_map[symbol]
@@ -305,8 +329,8 @@ def parse_active_symbols(
                 multiplier=route.multiplier,
                 atr_stop_multiple=1.50,
                 scalp_take_profit_r=1.50,
-                spread_bps=route.spread_bps,
-                slippage_bps=route.slippage_bps,
+                spread_bps=spread_bps,
+                slippage_bps=slippage_bps,
             )
     return result
 

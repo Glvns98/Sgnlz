@@ -137,14 +137,14 @@
       "redditMinGrade": {
         "type": "select",
         "label": "Minimum Grade for Individual Subreddit Signal Posts",
-        "helpText": "Controls Reddit posting pace (all signals remain visible inside the Interactive Command Center).",
-        "defaultValue": "B",
+        "helpText": "Controls Reddit posting pace (default ALL releases every valid VICE-5 signal without filtering).",
+        "defaultValue": "ALL",
         "options": [
-          { "label": "A+ only (~1/day, sniper)", "value": "A+" },
-          { "label": "A and above (selective)", "value": "A" },
+          { "label": "All grades (Recommended · release every valid signal)", "value": "ALL" },
+          { "label": "B and above", "value": "B" },
           { "label": "B+ and above (high conviction)", "value": "B+" },
-          { "label": "B and above (Recommended · all M1/M5 live signals)", "value": "B" },
-          { "label": "All grades", "value": "ALL" }
+          { "label": "A and above (selective)", "value": "A" },
+          { "label": "A+ only (~1/day, sniper)", "value": "A+" }
         ]
       },
       "autoCommentLifecycle": {

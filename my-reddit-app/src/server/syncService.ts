@@ -1266,7 +1266,7 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
 }> {
   const autoSignals = (await settings.get<boolean>('autoPostSignals')) ?? true;
   const autoLifecycle = (await settings.get<boolean>('autoCommentLifecycle')) ?? true;
-  const minGrade = normalizeSelectValue(await settings.get('redditMinGrade'), 'B');
+  const minGrade = normalizeSelectValue(await settings.get('redditMinGrade'), 'ALL');
   if (!autoSignals && !autoLifecycle) {
     return {
       postedSignals: 0,
@@ -1332,7 +1332,7 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
       qualifying.push(sig);
     }
 
-    const toPost = selectFairSignalsForTick(qualifying, 8);
+    const toPost = selectFairSignalsForTick(qualifying, 25);
     for (const sig of toPost.reverse()) {
       if (Date.now() > deadlineMs - 5_000) break;
       try {
@@ -1347,7 +1347,7 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
   }
 
   if (autoLifecycle) {
-    const MAX_LIFECYCLE_PER_TICK = 5;
+    const MAX_LIFECYCLE_PER_TICK = 12;
     const prioritized = [...lifecycles].sort((a, b) => {
       if (a.isFinal !== b.isFinal) return a.isFinal ? -1 : 1;
       return a.publishedEpoch - b.publishedEpoch;
@@ -1468,8 +1468,8 @@ export async function getLiveOverviewFromSlack(): Promise<BridgeOverviewDto> {
       connected: true,
       phase: 'live (Slack relay)',
       uptime_seconds: 0,
-      symbols_total: 85,
-      symbols_loaded: 85,
+      symbols_total: 95,
+      symbols_loaded: 95,
       validated_pairs: signalDtos.filter((s) => s.edge_status === 'validated').length,
       signals_sent: signalDtos.length,
       signals_filtered: 0,
@@ -1481,7 +1481,7 @@ export async function getLiveOverviewFromSlack(): Promise<BridgeOverviewDto> {
       strategy_mode: 'v3_regime',
       session_filter: true,
       edge_mode: 'advisory',
-      min_grade: normalizeSelectValue(await settings.get('redditMinGrade'), 'B'),
+      min_grade: normalizeSelectValue(await settings.get('redditMinGrade'), 'ALL'),
       default_equity: 1000,
       default_risk_pct: 1.0,
     },

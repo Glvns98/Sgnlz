@@ -127,8 +127,9 @@ def build_asset_config(
             eod = "15:45"
             maker_only = True
         elif sub == "asia_oceania_otc":
-            windows = (("19:05", "23:30"),)
-            eod = "02:00"
+            # Sydney/Tokyo/Hong Kong full liquid cash session (19:05-02:30 ET)
+            windows = (("19:05", "02:30"),)
+            eod = "03:00"
             stop_atr = 1.75
             hybrid_r = 1.75
             dead_money = 14
@@ -150,7 +151,7 @@ def build_asset_config(
         point_val = (
             100.0
             if "JPY" in profile.symbol.upper()
-            else (1.0 if sub in ("metals", "commodity_basket") else 10_000.0)
+            else (1.0 if sub in ("metals", "commodity_basket", "forex_basket") else 10_000.0)
         )
         qty_step = 0.01
         if sub == "minor_pairs":
@@ -202,9 +203,14 @@ def build_asset_config(
             min_er = 0.50
             min_body = 0.65
         elif sub == "jump_index":
+            # Poisson jump indices: marketable Bar-1 after tight coil (avoids counter-jump passive stop-outs)
             exit_mode = ExitMode.MODE_A_PURE_RATCHET
-            maker_only = True
-            dead_money = 14
+            maker_only = False
+            max_vcr = 0.75
+            min_er = 0.50
+            stop_atr = 1.75
+            dead_money = 0
+            trail_vwap_buf = 0.60
             trail_chand = 2.00
         elif sub in ("range_index", "range_break"):
             exit_mode = ExitMode.MODE_B_HYBRID_SCALP
@@ -290,6 +296,7 @@ def build_asset_config(
         allow_ohlc_volume_fallback=vcfg.allow_ohlc_volume_fallback,
         require_atr_above_20d_median=require_med20d,
         enforce_daily_loss_halt=vcfg.enforce_daily_loss_halt,
+        ignore_min_equity_gate=vcfg.release_all_valid_signals,
     )
 
 

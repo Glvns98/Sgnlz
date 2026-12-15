@@ -187,7 +187,7 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
     expect(cfg.scheduler.tasks['sync-signals'].cron).toBe('*/2 * * * *');
     expect(cfg.settings.global.slackBotToken.isSecret).toBe(true);
     expect(cfg.settings.global.slackBotToken.defaultValue).toBeUndefined();
-    expect(cfg.settings.subreddit.redditMinGrade.defaultValue).toBe('B');
+    expect(cfg.settings.subreddit.redditMinGrade.defaultValue).toBe('ALL');
     expect(cfg.settings.subreddit.alertUsernames.defaultValue).toBe('');
     expect(cfg.settings.subreddit.dmPositionUpdates.defaultValue).toBe(true);
     expect(cfg.settings.subreddit.mentionOnUpdates.defaultValue).toBe(true);

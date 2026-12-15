@@ -18,7 +18,7 @@ vice5:
   account_equity: 10000.0
   risk_pct_per_trade: 0.0075
   daily_loss_limit_r: 2.5
-  enforce_daily_loss_halt: true
+  enforce_daily_loss_halt: false
   release_all_valid_signals: true
   allow_ohlc_volume_fallback: true
   require_atr_above_20d_median: false

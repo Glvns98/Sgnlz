@@ -136,6 +136,7 @@ class AssetConfig:
     allow_ohlc_volume_fallback: bool = False  # Allow Session TWAP + non-collinear bypass on OHLC-only feeds
     require_atr_above_20d_median: bool = False  # Enforce 5m ATR(14) >= 20d session median when available
     enforce_daily_loss_halt: bool = True   # Enforce -daily_loss_limit_r session lockout
+    ignore_min_equity_gate: bool = False   # Pure signal-release mode: never drop valid signals on virtual equity floor
 
 
 @dataclass
@@ -845,6 +846,8 @@ class VICE5Brain:
             if filled:
                 stop_dist = abs(po.limit_price - po.initial_stop)
                 qty = self._size_position(stop_dist)
+                if qty < self.cfg.qty_step and self.cfg.ignore_min_equity_gate and stop_dist > 0:
+                    qty = self.cfg.qty_step
                 if stop_dist <= 0 or qty < self.cfg.qty_step:
                     self.pending_order = None
                     self.state = EngineState.IDLE_SCANNING
@@ -1164,6 +1167,8 @@ class VICE5Brain:
             )
 
         qty = self._size_position(stop_dist)
+        if qty < self.cfg.qty_step and self.cfg.ignore_min_equity_gate:
+            qty = self.cfg.qty_step
         if qty < self.cfg.qty_step:
             return SignalDecision(
                 bar.timestamp_et,

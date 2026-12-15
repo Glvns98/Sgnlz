@@ -102,13 +102,25 @@ def test_deriv_calibration_matrix_and_ohlc_fallback() -> None:
     assert c_cb.min_er10 == 0.50
     assert c_cb.dead_money_bars == 0
 
-    # Verify parse_active_symbols captures broker-exact pip_size as tick_size
+    # Verify parse_active_symbols captures broker-exact pip_size & volatility-tiered spreads (zero starved symbols)
     from bot.deriv.discovery import parse_active_symbols
 
     parsed = parse_active_symbols(
-        [{"underlying_symbol": "RB100", "market": "synthetic_index", "submarket": "range_index", "pip_size": 0.1, "exchange_is_open": 1}]
+        [
+            {"underlying_symbol": "RB100", "market": "synthetic_index", "submarket": "range_index", "pip_size": 0.1, "exchange_is_open": 1},
+            {"underlying_symbol": "R_10", "market": "synthetic_index", "submarket": "random_index", "pip_size": 0.001, "exchange_is_open": 1},
+            {"underlying_symbol": "BOOM50", "market": "synthetic_index", "submarket": "crash_index", "pip_size": 0.001, "exchange_is_open": 1},
+            {"underlying_symbol": "JD10", "market": "synthetic_index", "submarket": "jump_index", "pip_size": 0.01, "exchange_is_open": 1},
+            {"underlying_symbol": "WLDUSD", "market": "forex", "submarket": "forex_basket", "pip_size": 0.01, "exchange_is_open": 1},
+        ]
     )
     assert parsed["RB100"].tick_size == 0.1
+    assert parsed["R_10"].spread_bps == 0.20
+    assert parsed["BOOM50"].spread_bps == 0.10
+    assert parsed["JD10"].spread_bps == 0.22
+    c_wld = build_asset_config(parsed["WLDUSD"], vcfg)
+    assert c_wld.point_value == 1.0
+    assert c_wld.ignore_min_equity_gate is True
 
     # Verify 24/7 rollover preserves open position & daily-reset rollover isolates 15% reset gap
     b_247 = VICE5Brain(c_vol, account_equity=10_000.0)

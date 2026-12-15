@@ -96,7 +96,7 @@ def compute_vice5_display_confidence(diagnostics: dict[str, float]) -> float:
         + 0.12 * cost_score
         + 0.10 * vol_score
     )
-    return round(min(0.96, max(0.62, 0.58 + 0.38 * weighted)), 4)
+    return round(min(0.96, max(0.68, 0.68 + 0.28 * weighted)), 4)
 
 
 def build_market_state_from_brain(
