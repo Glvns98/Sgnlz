@@ -1,4 +1,4 @@
-"""Tests for AlertPriority router, Slack message templates, Reddit sanitizer, and Terminal Dashboard."""
+"""Tests for Slack, Google Chat, and Reddit notification bots, formatting, and routing."""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ from bot.core.models import (
     RiskState,
     TradeSignal,
 )
-from bot.dashboard.terminal import DashboardState, TerminalDashboard
 from bot.notifications.formatter import (
     build_management_comment_bundle,
     build_position_warning_comment_bundle,
@@ -142,46 +141,6 @@ async def test_notification_priority_cooldown_and_formatters(tmp_path) -> None:
     title, body = RedditPublisher.build_trade_recap_post(ct)
     await router.notify(dedupe_key="red:T-9", priority=AlertPriority.NOTICE, reddit_post=(title, body))
     assert (tmp_path / "reddit" / "reddit_0001.md").exists()
-
-
-def test_terminal_dashboard_renders_cleanly() -> None:
-    now = datetime(2026, 1, 1, tzinfo=UTC)
-    pos = Position(
-        trade_id="T-DASH",
-        idempotency_key="kdash",
-        symbol="R_100",
-        direction=TradeDirection.BUY,
-        stage=TradeStage.TRAILING,
-        entry_price=100.0,
-        current_price=103.0,
-        initial_stop=98.0,
-        current_stop=101.5,
-        take_profit=None,
-        stake=100.0,
-        remaining_fraction=1.0,
-        multiplier=20.0,
-        initial_risk_amount=100.0,
-        initial_risk_distance=2.0,
-        opened_at=now,
-        last_updated_at=now,
-    )
-    dash = TerminalDashboard()
-    rendered = dash.render_text(
-        DashboardState(
-            api_connected=True,
-            engine_status="RUNNING",
-            mode="PAPER_TRADING",
-            market_states={"R_100": make_market_state(close=103.0)},
-            open_positions=[pos],
-            risk_state=RiskState(RiskLevel.NORMAL, 10150.0, 10150.0, 150.0, 0.0, 0, 1, 0.01, True),
-            latest_action="TRAIL",
-            latest_reason="strong_trend_continuation",
-            daily_pnl_r=1.5,
-        )
-    )
-    assert "GLVNS SQUEEZE TRADE MANAGEMENT ENGINE" in rendered
-    assert "R_100" in rendered
-    assert "TRAIL" in rendered
 
 
 @pytest.mark.asyncio
@@ -764,6 +723,7 @@ def test_gchat_bundles_cards_v2_and_sanitizer() -> None:
     card_json = str(opened_long.gchat_cards[0])
     assert "PROVISIONAL (50% FORMING M1)" in opened_long.gchat_cards[0]["card"]["header"]["subtitle"]
     assert "ENTRY" in card_json and "STOP" in card_json and "TP1" in card_json
+    assert "Follow thread for live updates" in card_json
     assert "columns" in card_json and "columnItems" in card_json and "materialIcon" in card_json
     for forbidden in ("**", "`", "^(", "|---", "BUY · LONG", "SELL · SHORT"):
         assert forbidden not in card_json
@@ -951,6 +911,10 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
         # 5. Webhook_only hits 503 then 200
         (503, {"error": {"code": 503}}, {}),
         (200, {"name": "spaces/CCC/messages/M4"}, {}),
+        # 6. Strict webhook reply uses REPLY_MESSAGE_OR_FAIL
+        (200, {"name": "spaces/AAAABBBB/messages/M5", "space": {"name": "spaces/AAAABBBB"}, "thread": {"name": "spaces/AAAABBBB/threads/T2"}}, {}),
+        # 7. Strict API reply hits 404 NOT_FOUND and must NOT fall back to webhook
+        (404, {"error": {"code": 404, "status": "NOT_FOUND", "message": "Thread not found"}}, {}),
     ]
 
     class _FakeResp:
@@ -1033,10 +997,12 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
         channel_key="volatility-indices",
         thread_name=r1.thread_name,
         thread_key="trade-TRD-1",
+        reply_only=True,
     )
     assert r2.ok is True
     assert r2.via == "api"
     assert calls[4]["headers"]["Authorization"] == "Bearer tok_2"
+    assert "messageReplyOption=REPLY_MESSAGE_OR_FAIL" in calls[4]["url"]
     assert calls[4]["json"]["thread"] == {"name": "spaces/AAAABBBB/threads/T1"}
     assert "threadKey" not in calls[4]["json"]["thread"]
 
@@ -1059,6 +1025,38 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
     assert r4.via == "webhook"
     assert "key=k0" in calls[-1]["url"]
 
+    # Strict reply via webhook uses REPLY_MESSAGE_OR_FAIL
+    r5 = await GoogleChatNotifier(cfg_wh).send(
+        "Strict webhook reply",
+        channel_key="volatility-indices",
+        thread_key="trade-TRD-2",
+        reply_only=True,
+    )
+    assert r5.ok is True
+    assert r5.via == "webhook"
+    assert "messageReplyOption=REPLY_MESSAGE_OR_FAIL" in calls[-1]["url"]
+
+    # Strict reply without any thread target fails safely without sending an HTTP request
+    pre_calls = len(calls)
+    r_missing = await notifier.send("Orphan reply", channel_key="volatility-indices", reply_only=True)
+    assert r_missing.ok is False
+    assert r_missing.error == "missing_gchat_thread_target"
+    assert len(calls) == pre_calls
+
+    # Strict API reply hitting 404 NOT_FOUND must NOT fall back to webhook
+    pre_calls = len(calls)
+    r_404 = await notifier.send(
+        "Missing thread reply",
+        channel_key="volatility-indices",
+        thread_name="spaces/AAAABBBB/threads/NOPE",
+        thread_key="trade-MISSING",
+        reply_only=True,
+    )
+    assert r_404.ok is False
+    assert r_404.via == "api"
+    assert r_404.error is not None and "NOT_FOUND" in r_404.error
+    assert len(calls) == pre_calls + 1
+
     # Disabled notifier still records sent_messages cleanly
     disabled_res = await GoogleChatNotifier(NotificationSettings(gchat_enabled=False)).send(
         "offline", channel_key="trading"
@@ -1066,7 +1064,10 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
     assert disabled_res.ok is False
     assert disabled_res.error == "gchat_disabled"
 
-    # Router WARNING mention (<users/all>) vs NOTICE no mention + cooldown
+    # Router thread-follow semantics:
+    # - New signals use reply_only=False and only mention when gchat_signal_mention is explicitly configured.
+    # - Thread updates pass reply_only=True and never inject <users/...> mentions by default
+    #   (even when gchat_alert_mention="<users/all>"), unless gchat_mention_on_updates=True.
     router = NotificationRouter(
         NotificationSettings(
             slack_enabled=False,
@@ -1076,6 +1077,21 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
             gchat_alert_mention="<users/all>",
         )
     )
+    await router.notify_trade_opened(
+        trade_id="TRD-1",
+        channel="C1",
+        slack_text="open",
+        slack_blocks=[],
+        reddit_title="open",
+        reddit_body="open",
+        gchat_space="spaces/AAAABBBB",
+        gchat_channel_key="volatility-indices",
+        gchat_text="🟢 LONG · Volatility 100",
+        gchat_thread_key="trade-TRD-1",
+    )
+    assert router.gchat.sent_messages[-1]["reply_only"] is False
+    assert "<users/" not in router.gchat.sent_messages[-1]["text"]
+
     await router.notify_trade_comment(
         dedupe_key="gc-warn-1",
         trade_id="TRD-1",
@@ -1091,12 +1107,91 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
         reddit_post_id=None,
         reddit_comment_body="warn",
     )
-    assert router.gchat.sent_messages[-1]["text"].startswith("<users/all> ")
+    assert router.gchat.sent_messages[-1]["reply_only"] is True
+    assert not router.gchat.sent_messages[-1]["text"].startswith("<users/all> ")
     assert router.gchat.sent_messages[-1]["thread_name"] == "spaces/AAAABBBB/threads/T1"
 
     await router.notify_trade_comment(
-        dedupe_key="gc-notice-1",
+        dedupe_key="gc-crit-1",
         trade_id="TRD-1",
+        priority=AlertPriority.CRITICAL,
+        channel="C1",
+        thread_ts="1.1",
+        slack_text="crit",
+        gchat_space="spaces/AAAABBBB",
+        gchat_channel_key="volatility-indices",
+        gchat_thread_name="spaces/AAAABBBB/threads/T1",
+        gchat_thread_key="trade-TRD-1",
+        gchat_text="🚨 DANGER ZONE",
+        reddit_post_id=None,
+        reddit_comment_body="crit",
+    )
+    assert router.gchat.sent_messages[-1]["reply_only"] is True
+    assert "<users/all>" not in router.gchat.sent_messages[-1]["text"]
+
+    # gchat_skip=True skips Google Chat cleanly without affecting Slack/Reddit recording
+    pre_gchat_count = len(router.gchat.sent_messages)
+    pre_slack_count = len(router.slack.sent_messages)
+    _, _, skipped_gc_res = await router.notify_trade_comment(
+        dedupe_key="gc-skip-1",
+        trade_id="TRD-2",
+        priority=AlertPriority.NOTICE,
+        channel="C1",
+        thread_ts="2.2",
+        slack_text="closed",
+        gchat_channel_key="volatility-indices",
+        gchat_thread_key="trade-TRD-2",
+        gchat_text="✅ CLOSED",
+        gchat_skip=True,
+        reddit_post_id=None,
+        reddit_comment_body="closed",
+    )
+    assert skipped_gc_res.ok is False
+    assert skipped_gc_res.error == "gchat_parent_missing"
+    assert len(router.gchat.sent_messages) == pre_gchat_count
+    assert len(router.slack.sent_messages) == pre_slack_count + 1
+
+    # Opt-in gchat_signal_mention (on signals) and gchat_mention_on_updates (on WARNING+ updates)
+    opt_in_router = NotificationRouter(
+        NotificationSettings(
+            slack_enabled=False,
+            gchat_enabled=False,
+            reddit_enabled=False,
+            reddit_outbox_dir=str(tmp_path / "reddit"),
+            gchat_signal_mention="<users/all>",
+            gchat_alert_mention="<users/all>",
+            gchat_mention_on_updates=True,
+        )
+    )
+    await opt_in_router.notify_trade_opened(
+        trade_id="TRD-OPT",
+        channel="C1",
+        slack_text="open",
+        slack_blocks=[],
+        reddit_title="open",
+        reddit_body="open",
+        gchat_text="🟢 LONG · R_100",
+    )
+    assert opt_in_router.gchat.sent_messages[-1]["text"].startswith("<users/all> ")
+    assert opt_in_router.gchat.sent_messages[-1]["reply_only"] is False
+
+    await opt_in_router.notify_trade_comment(
+        dedupe_key="gc-opt-warn",
+        trade_id="TRD-OPT",
+        priority=AlertPriority.WARNING,
+        channel="C1",
+        thread_ts="1.1",
+        slack_text="warn",
+        gchat_thread_key="trade-TRD-OPT",
+        gchat_text="⚠️ RISK WARNING",
+        reddit_post_id=None,
+        reddit_comment_body="warn",
+    )
+    assert opt_in_router.gchat.sent_messages[-1]["text"].startswith("<users/all> ")
+
+    await opt_in_router.notify_trade_comment(
+        dedupe_key="gc-notice-1",
+        trade_id="TRD-OPT",
         priority=AlertPriority.NOTICE,
         channel="C1",
         thread_ts="1.1",
@@ -1106,7 +1201,7 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
         reddit_post_id=None,
         reddit_comment_body="notice",
     )
-    assert not router.gchat.sent_messages[-1]["text"].startswith("<users/all> ")
+    assert not opt_in_router.gchat.sent_messages[-1]["text"].startswith("<users/all> ")
 
     # Risk alert and market pulse formatters (small & grouped catalogs)
     rs = RiskState(RiskLevel.HALTED, 9500.0, 10000.0, -500.0, 0.05, 5, 0, 0.0, False, ("max_daily_loss",))
@@ -1131,8 +1226,8 @@ async def test_gchat_notifier_api_oauth_webhook_fallback_retry_and_router(monkey
     # Config version hashing redacts Google Chat secrets
     monkeypatch.setenv("GOOGLE_CHAT_SERVICE_ACCOUNT_JSON", '{"client_email":"a@b.iam.gserviceaccount.com","private_key":"k1"}')
     monkeypatch.setenv("GOOGLE_CHAT_WEBHOOKS_JSON", '{"trading":"https://chat.googleapis.com/v1/spaces/A/messages?key=1&token=a"}')
-    s1 = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
+    s1 = load_settings("config/settings.yaml", env_file=None)
     monkeypatch.setenv("GOOGLE_CHAT_SERVICE_ACCOUNT_JSON", '{"client_email":"b@b.iam.gserviceaccount.com","private_key":"k2"}')
     monkeypatch.setenv("GOOGLE_CHAT_WEBHOOKS_JSON", '{"trading":"https://chat.googleapis.com/v1/spaces/A/messages?key=2&token=b"}')
-    s2 = load_settings("config/settings.yaml", "config/symbols.yaml", env_file=None)
+    s2 = load_settings("config/settings.yaml", env_file=None)
     assert s1.config_version == s2.config_version

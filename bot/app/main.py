@@ -1,4 +1,4 @@
-"""CLI entrypoint for run, backtest, walkforward, and report commands."""
+"""CLI entrypoint for VICE-5 live engine, backtesting, 5-gate validation, screener & audits."""
 
 from __future__ import annotations
 
@@ -6,21 +6,15 @@ import argparse
 import asyncio
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
-from bot.analytics.management_analysis import analyze_management_quality
-from bot.analytics.performance import compute_performance_metrics
-from bot.analytics.trade_analysis import PostTradeLearningEngine
-from bot.app.lifecycle import EngineOrchestrator
+from bot.app.lifecycle import VICE5Orchestrator
 from bot.app.logging_setup import configure_logging
-from bot.backtest.engine import BacktestRunner, WalkForwardValidator
-from bot.backtest.replay import generate_synthetic_deriv_candles, load_candles_from_csv
 from bot.config.settings import SymbolProfile, load_settings
 from bot.core.enums import (
-    ManagementAction,
     MarketRegime,
     MomentumState,
-    MomentumTransition,
     OperatingMode,
     SignalType,
     SqueezeState,
@@ -28,17 +22,18 @@ from bot.core.enums import (
     TradeStage,
 )
 from bot.core.models import (
-    ManagementDecision,
-    ManagementEvent,
     MarketStateSnapshot,
     Position,
     SqueezeSnapshot,
     TradeSignal,
-    utc_now,
 )
-from bot.notifications.formatter import build_management_comment_bundle, build_trade_opened_bundle
+from bot.notifications.formatter import build_trade_opened_bundle
 from bot.notifications.gchat import GoogleChatNotifier
 from bot.storage.database import SQLiteStorageEngine
+from bot.strategy.vice5_brain import (
+    PRESET_CONFIGS,
+    EquityStocksInPlayScreener,
+)
 
 
 def _safe_print(text: str) -> None:
@@ -52,15 +47,15 @@ def _safe_print(text: str) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="squeeze-bot",
-        description="Deriv Squeeze Intelligent Trade Management Engine",
+        prog="vice5-bot",
+        description="VICE-5 (Volatility-Imbalance Compression Expansion) Trading & Signal Engine",
     )
     parser.add_argument("--settings", default="config/settings.yaml", help="Path to settings.yaml")
-    parser.add_argument("--symbols-cfg", default="config/symbols.yaml", help="Path to symbols.yaml")
+    parser.add_argument("--symbols-cfg", default=None, help="Optional symbols YAML overrides")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    run_p = sub.add_parser("run", help="Run live/paper/analysis trading engine")
+    run_p = sub.add_parser("run", help="Run live/paper/analysis VICE-5 5-minute signal engine")
     run_p.add_argument(
         "--mode",
         choices=["analysis", "paper", "live"],
@@ -68,134 +63,143 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Operating mode (default: analysis)",
     )
     run_p.add_argument("--max-seconds", type=float, default=None, help="Optional bounded runtime in seconds")
-    run_p.add_argument("--no-dashboard", action="store_true", help="Disable terminal dashboard output")
-    run_p.add_argument("--tf", type=int, default=None, help="Timeframe override in seconds (e.g. 60 for M1)")
+    run_p.add_argument(
+        "--symbols",
+        default=None,
+        help="Optional comma-separated symbol allowlist (default: discover all active symbols)",
+    )
 
-    bt_p = sub.add_parser("backtest", help="Run 5-policy management comparison backtest")
-    bt_p.add_argument("--symbols", default="R_100,R_75,R_50", help="Comma-separated symbols")
-    bt_p.add_argument("--bars", type=int, default=1200, help="Synthetic bars per symbol if no CSV")
-    bt_p.add_argument("--csv", default=None, help="Optional CSV OHLC path for single symbol")
-    bt_p.add_argument("--engine", choices=["legacy_squeeze", "early_trend_v2"], default=None, help="Signal engine override")
-    bt_p.add_argument("--tf", type=int, default=None, help="Timeframe override in seconds (e.g. 60 for M1)")
+    bt_p = sub.add_parser("backtest", help="Run deterministic event-driven VICE-5 backtest")
+    bt_p.add_argument("--preset", choices=sorted(PRESET_CONFIGS.keys()), default="US_EQUITY_SIP")
+    bt_p.add_argument("--csv", default=None, help="Path to 5m OHLCV CSV (timestamp_et,open,high,low,close,volume)")
+    bt_p.add_argument("--sessions", type=int, default=40, help="Synthetic sessions if no CSV supplied")
+    bt_p.add_argument("--equity", type=float, default=100_000.0, help="Initial account equity")
 
-    wf_p = sub.add_parser("walkforward", help="Run Train -> Validate -> Out-of-Sample walk-forward")
-    wf_p.add_argument("--symbols", default="R_100,R_75", help="Comma-separated symbols")
-    wf_p.add_argument("--bars", type=int, default=1800, help="Synthetic bars per symbol")
-    wf_p.add_argument("--folds", type=int, default=4, help="Number of walk-forward folds")
-    wf_p.add_argument("--engine", choices=["legacy_squeeze", "early_trend_v2"], default=None, help="Signal engine override")
+    val_p = sub.add_parser("validate", help="Run the 5-Gate Mandatory Pre-Deployment Validation Protocol")
+    val_p.add_argument("--preset", choices=sorted(PRESET_CONFIGS.keys()), default="US_EQUITY_SIP")
+    val_p.add_argument("--csv", default=None, help="Path to 5m OHLCV CSV")
+    val_p.add_argument("--sessions", type=int, default=60, help="Synthetic sessions if no CSV supplied")
+    val_p.add_argument("--mc-runs", type=int, default=500, help="Random-entry Monte Carlo runs (default: 500)")
+    val_p.add_argument("--equity", type=float, default=100_000.0, help="Initial account equity")
 
-    rep_p = sub.add_parser("report", help="Print performance & management-quality report from SQLite")
-    rep_p.add_argument("--db", default=None, help="SQLite DB path override")
+    aud_p = sub.add_parser("audit-report", help="Inspect SQLite gate-rejection audit & trade performance")
+    aud_p.add_argument("--db", default=None, help="SQLite DB path override")
+    aud_p.add_argument("--symbol", default=None, help="Optional symbol filter")
 
-    gc_p = sub.add_parser("gchat-test", help="Send or preview a Google Chat Cards v2 parent + threaded reply smoke test")
-    gc_p.add_argument("--channel-key", default="trading", help="Market-group channel key (default: trading)")
-    gc_p.add_argument("--space", default=None, help="Explicit Google Chat space (e.g. spaces/AAAA...)")
-    gc_p.add_argument("--dry-run", action="store_true", help="Print rendered Cards v2 JSON payloads without sending")
+    scr_p = sub.add_parser("screen-sip", help="Run Layer 0 Equity Stocks-in-Play screener on JSON file")
+    scr_p.add_argument("--json", required=True, help="Path to JSON array of candidate equity dicts")
+    scr_p.add_argument("--top-n", type=int, default=20, help="Top N stocks by opening 5m RVOL")
+    scr_p.add_argument("--min-rvol", type=float, default=1.50, help="Minimum opening 5m RVOL")
+
+    gc_p = sub.add_parser("gchat-test", help="Preview or send a VICE-5 Google Chat Cards v2 smoke test")
+    gc_p.add_argument("--channel-key", default="volatility-indices", help="Google Chat channel key")
+    gc_p.add_argument("--space", default=None, help="Explicit Google Chat space (spaces/AAAA...)")
+    gc_p.add_argument("--dry-run", action="store_true", help="Print rendered Cards v2 JSON without sending")
 
     return parser
 
 
-def _run_backtest_cmd(args: argparse.Namespace) -> int:
-    settings = load_settings(args.settings, args.symbols_cfg)
-    sig_updates: dict[str, object] = {}
-    if args.engine:
-        sig_updates["engine_type"] = args.engine
-    if args.tf is not None:
-        sig_updates["timeframe_sec_override"] = args.tf
-    if sig_updates:
-        settings = settings.model_copy(
-            update={"signal_engine": settings.signal_engine.model_copy(update=sig_updates)}
-        )
-    configure_logging(settings.logging)
-    syms = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    candles_by_sym = {}
-    if args.csv:
-        sym = syms[0]
-        tf = settings.resolved_timeframe_for(settings.symbols[sym]) if sym in settings.symbols else (args.tf or 300)
-        candles_by_sym[sym] = load_candles_from_csv(args.csv, sym, timeframe_sec=tf)
-    else:
-        for idx, sym in enumerate(syms):
-            tf = settings.resolved_timeframe_for(settings.symbols[sym]) if sym in settings.symbols else (args.tf or 300)
-            candles_by_sym[sym] = generate_synthetic_deriv_candles(
-                sym, bars=args.bars, timeframe_sec=tf, seed=42 + idx * 17
-            )
-
-    runner = BacktestRunner(settings)
-    report = runner.run_policy_comparison(candles_by_sym)
-
-    _safe_print("\n=== DERIV SQUEEZE MANAGEMENT POLICY COMPARISON ===")
-    header = f"{'Policy':<22} {'Trades':>6} {'Win%':>7} {'Exp(R)':>8} {'PF':>7} {'MaxDD%':>8} {'EndBal':>10}"
-    _safe_print(header)
-    _safe_print("-" * len(header))
-    for pol_name, m in report["comparison"]["metrics"].items():
-        end_bal = report["ending_balances"].get(pol_name, 0.0)
-        _safe_print(
-            f"{pol_name:<22} {m['total_trades']:>6d} {m['win_rate']*100:>6.1f}% "
-            f"{m['expectancy_r']:>+8.3f} {m['profit_factor']:>7.2f} "
-            f"{m['max_drawdown_pct']*100:>7.2f}% {end_bal:>10.2f}"
-        )
-
-    _safe_print("\n=== MANAGEMENT VERDICTS ===")
-    _safe_print(json.dumps(report["comparison"]["verdicts"], indent=2))
-    dyn_mq = report["comparison"]["management_quality"].get("DYNAMIC_MANAGEMENT", {})
-    _safe_print("\n=== DYNAMIC MANAGEMENT QUALITY ===")
-    _safe_print(json.dumps(dyn_mq.get("summary_answers", {}), indent=2))
-    _safe_print(f"Quadrants: {json.dumps(dyn_mq.get('quadrant_counts', {}))}")
-    _safe_print("\n=== POST-TRADE LEARNING INSIGHTS (PROPOSED ONLY) ===")
-    _safe_print(json.dumps(report["learning"], indent=2))
-    return 0
-
-
-def _run_walkforward_cmd(args: argparse.Namespace) -> int:
-    settings = load_settings(args.settings, args.symbols_cfg)
-    if args.engine:
-        settings = settings.model_copy(
-            update={"signal_engine": settings.signal_engine.model_copy(update={"engine_type": args.engine})}
-        )
-    configure_logging(settings.logging)
-    syms = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    candles_by_sym = {
-        sym: generate_synthetic_deriv_candles(
-            sym,
-            bars=args.bars,
-            timeframe_sec=settings.resolved_timeframe_for(settings.symbols[sym]) if sym in settings.symbols else 300,
-            seed=100 + idx * 13,
-        )
-        for idx, sym in enumerate(syms)
+def _run_live_cmd(args: argparse.Namespace) -> int:
+    settings = load_settings(args.settings, symbols_path=args.symbols_cfg)
+    mode_map = {
+        "analysis": OperatingMode.ANALYSIS_ONLY,
+        "paper": OperatingMode.PAPER_TRADING,
+        "live": OperatingMode.LIVE_TRADING,
     }
-    wf = WalkForwardValidator(settings).run(candles_by_sym, folds=args.folds)
-    _safe_print("\n=== WALK-FORWARD VALIDATION REPORT ===")
-    _safe_print(json.dumps(wf, indent=2))
+    updates: dict[str, object] = {"mode": mode_map[args.mode]}
+    if args.symbols:
+        sym_list = [s.strip() for s in args.symbols.split(",") if s.strip()]
+        updates["deriv"] = settings.deriv.model_copy(update={"discover_all_symbols": False})
+        updates["symbols"] = {s: SymbolProfile(symbol=s) for s in sym_list}
+    settings = settings.model_copy(update=updates)
+    configure_logging(settings.logging)
+
+    orch = VICE5Orchestrator(settings)
+    asyncio.run(orch.start(max_seconds=args.max_seconds))
     return 0
 
 
-def _run_report_cmd(args: argparse.Namespace) -> int:
-    settings = load_settings(args.settings, args.symbols_cfg)
+def _run_backtest_cmd(args: argparse.Namespace) -> int:
+    from bot.validation.vice5_validator import (
+        generate_synthetic_vice5_sessions,
+        load_bars_from_csv,
+        run_vice5_backtest,
+    )
+
+    cfg = PRESET_CONFIGS[args.preset]
+    if args.csv:
+        bars = load_bars_from_csv(args.csv, cfg)
+    else:
+        bars = generate_synthetic_vice5_sessions(cfg, n_sessions=args.sessions)
+
+    result = run_vice5_backtest(cfg, bars, initial_equity=args.equity)
+    _safe_print(json.dumps(result.summary_dict(), indent=2))
+    return 0
+
+
+def _run_validate_cmd(args: argparse.Namespace) -> int:
+    from bot.validation.vice5_validator import (
+        generate_synthetic_vice5_sessions,
+        load_bars_from_csv,
+        run_five_gate_validation,
+    )
+
+    cfg = PRESET_CONFIGS[args.preset]
+    if args.csv:
+        bars = load_bars_from_csv(args.csv, cfg)
+    else:
+        bars = generate_synthetic_vice5_sessions(cfg, n_sessions=args.sessions)
+
+    report = run_five_gate_validation(
+        cfg,
+        bars,
+        initial_equity=args.equity,
+        mc_runs=args.mc_runs,
+    )
+    _safe_print(json.dumps(report.to_dict(), indent=2))
+    return 0
+
+
+def _run_audit_report_cmd(args: argparse.Namespace) -> int:
+    settings = load_settings(args.settings)
     db_path = args.db or settings.storage.sqlite_path
-    if not Path(db_path).exists():
-        _safe_print(f"Database not found at {db_path}")
-        return 1
     storage = SQLiteStorageEngine(db_path)
     try:
-        trades = storage.load_closed_trades()
-        perf = compute_performance_metrics(trades, settings.risk.account_balance)
-        mq = analyze_management_quality(trades)
-        learn = PostTradeLearningEngine().analyze(trades, config_version=settings.config_version)
-        _safe_print("\n=== TRADE JOURNAL PERFORMANCE ===")
-        _safe_print(json.dumps(perf.to_dict(), indent=2))
-        _safe_print("\n=== MANAGEMENT QUALITY ===")
-        _safe_print(json.dumps(mq.to_dict(), indent=2))
-        _safe_print("\n=== LEARNING INSIGHTS ===")
-        _safe_print(json.dumps(learn, indent=2))
+        actions = storage.action_frequency_summary(symbol=args.symbol)
+        rejections = storage.rejection_frequency_summary(symbol=args.symbol)
+        trades = storage.load_closed_trades(symbol=args.symbol)
+        total_r = round(sum(t.r_multiple for t in trades), 3)
+        wins = sum(1 for t in trades if t.r_multiple > 0.0)
+        summary = {
+            "db": db_path,
+            "symbol": args.symbol or "ALL",
+            "action_counts": actions,
+            "top_reason_codes": dict(list(rejections.items())[:20]),
+            "closed_trades": len(trades),
+            "win_rate": round(wins / len(trades), 4) if trades else 0.0,
+            "total_r": total_r,
+            "expectancy_r": round(total_r / len(trades), 4) if trades else 0.0,
+        }
+        _safe_print(json.dumps(summary, indent=2))
     finally:
         storage.close()
     return 0
 
 
+def _run_screen_sip_cmd(args: argparse.Namespace) -> int:
+    candidates = json.loads(Path(args.json).read_text(encoding="utf-8"))
+    selected = EquityStocksInPlayScreener.select_top_n(
+        candidates,
+        top_n=args.top_n,
+        min_rvol=args.min_rvol,
+    )
+    _safe_print(json.dumps(selected, indent=2))
+    return 0
+
+
 def _run_gchat_test_cmd(args: argparse.Namespace) -> int:
-    settings = load_settings(args.settings, args.symbols_cfg)
-    configure_logging(settings.logging)
-    now = utc_now()
+    settings = load_settings(args.settings)
+    now = datetime.now(UTC)
     profile = SymbolProfile(
         symbol="R_100",
         description="Volatility 100 Index",
@@ -203,190 +207,93 @@ def _run_gchat_test_cmd(args: argparse.Namespace) -> int:
         gchat_channel_key=args.channel_key,
     )
     snap = SqueezeSnapshot(
-        val=6.5,
-        prev_val=3.8,
-        delta_val=2.7,
-        accel_val=0.4,
-        sqz_on=False,
-        sqz_off=True,
-        no_sqz=False,
-        sqz_fired=True,
-        squeeze_bars=4,
-        bcolor="lime",
-        scolor="gray",
-        basis=1650.0,
-        upper_bb=1665.0,
-        lower_bb=1635.0,
-        ma=1650.0,
-        range_ma=12.0,
-        upper_kc=1662.0,
-        lower_kc=1638.0,
-        bb_kc_ratio=1.25,
-        normalized_momentum=0.54,
-        momentum_strength=0.78,
-        is_ready=True,
+        val=1.2, prev_val=0.4, delta_val=0.8, accel_val=0.2,
+        sqz_on=True, sqz_off=False, no_sqz=False, sqz_fired=True, squeeze_bars=8,
+        bcolor="lime", scolor="black", basis=1650.0, upper_bb=1655.0, lower_bb=1645.0,
+        ma=1650.0, range_ma=6.5, upper_kc=1655.0, lower_kc=1645.0, bb_kc_ratio=0.72,
+        normalized_momentum=0.62, momentum_strength=0.62, is_ready=True,
     )
     ms = MarketStateSnapshot(
-        symbol="R_100",
-        timeframe_sec=300,
-        timestamp=now,
-        close=1653.50,
-        high=1656.00,
-        low=1649.00,
-        squeeze=snap,
-        squeeze_state=SqueezeState.SQUEEZE_OFF,
-        momentum_state=MomentumState.STRONG_BULLISH,
-        transitions=(MomentumTransition.BULLISH_ACCELERATION,),
-        regime=MarketRegime.EXPANSION_TREND,
-        volatility_ratio=1.0,
+        symbol="R_100", timeframe_sec=300, timestamp=now, close=1660.0, high=1661.0, low=1650.0,
+        squeeze=snap, squeeze_state=SqueezeState.SQUEEZE_ON, momentum_state=MomentumState.STRONG_BULLISH,
+        transitions=(), regime=MarketRegime.EXPANSION_TREND, volatility_ratio=0.72,
     )
     sig = TradeSignal(
-        signal_id="gchat-smoke-1",
+        signal_id="sig-vice5-smoke",
         symbol="R_100",
         direction=TradeDirection.BUY,
         signal_type=SignalType.NEW_OPPORTUNITY,
-        squeeze_state=SqueezeState.SQUEEZE_OFF,
+        squeeze_state=SqueezeState.SQUEEZE_ON,
         momentum_state=MomentumState.STRONG_BULLISH,
-        momentum_strength=0.78,
-        confidence=0.82,
+        momentum_strength=0.62,
+        confidence=0.86,
         regime=MarketRegime.EXPANSION_TREND,
         timestamp=now,
         timeframe_sec=300,
-        entry_price=1653.50,
-        suggested_stop=1622.00,
-        initial_risk_distance=31.50,
+        entry_price=1660.0,
+        suggested_stop=1650.0,
+        initial_risk_distance=10.0,
+        metadata={
+            "engine": "vice5",
+            "order_action": "ENTER_MARKETABLE_LIMIT",
+            "exit_mode_label": "Mode A · Pure VWAP/Chandelier Ratchet",
+            "sl_atr_multiple": 1.50,
+            "diagnostics": {"tr_mult": 1.72, "er10": 0.64, "vcr_prev": 0.72, "cost_to_atr": 0.06, "has_volume": 0.0},
+        },
     )
     pos = Position(
-        trade_id="TRD-GCHATTEST",
-        idempotency_key="idem-gchat-smoke",
+        trade_id="V5-SMOKE-1",
+        idempotency_key="v5-smoke-1",
         symbol="R_100",
         direction=TradeDirection.BUY,
         stage=TradeStage.ENTERED,
-        entry_price=1653.50,
-        current_price=1653.50,
-        initial_stop=1622.00,
-        current_stop=1622.00,
+        entry_price=1660.0,
+        current_price=1660.0,
+        initial_stop=1650.0,
+        current_stop=1650.0,
         take_profit=None,
-        stake=100.0,
+        stake=75.0,
         remaining_fraction=1.0,
-        multiplier=20.0,
-        initial_risk_amount=100.0,
-        initial_risk_distance=31.50,
+        multiplier=1.0,
+        initial_risk_amount=75.0,
+        initial_risk_distance=10.0,
         opened_at=now,
         last_updated_at=now,
-        bars_held=4,
     )
-    open_bundle = build_trade_opened_bundle(pos, sig, ms, profile, settings.management, risk_pct=0.01)
-
-    dec = ManagementDecision(
-        action=ManagementAction.MOVE_TO_BREAKEVEN,
-        reason="gchat_smoke_test_breakeven",
-        confidence=0.85,
-        risk_state="NORMAL",
-        target_stage=TradeStage.PROFITABLE,
-        new_stop_price=1657.28,
-        timestamp=now,
-    )
-    pos.current_price = 1670.00
-    pos.current_stop = 1657.28
-    pos.stage = TradeStage.PROFITABLE
-    ev = ManagementEvent(
-        event_id="ev-gchat-smoke-1",
-        trade_id=pos.trade_id,
-        timestamp=now,
-        stage_before=TradeStage.ENTERED,
-        stage_after=TradeStage.PROFITABLE,
-        decision=dec,
-        current_price=1670.00,
-        unrealized_pnl=52.0,
-        unrealized_r=0.52,
-        mfe_r=0.60,
-        mae_r=-0.05,
-    )
-    reply_bundle = build_management_comment_bundle(
-        pos, ev, ms, profile, prev_stop=1622.00, management_cfg=settings.management
-    )
-    thread_key = f"trade-{pos.trade_id}"
-
+    bundle = build_trade_opened_bundle(pos, sig, ms, profile, settings.management, risk_pct=0.0075)
     if args.dry_run:
-        preview = {
-            "channel_key": args.channel_key,
-            "space": args.space or settings.notifications.gchat_space,
-            "parent": GoogleChatNotifier._build_payload(
-                open_bundle.gchat_text,
-                cards_v2=open_bundle.gchat_cards,
-                thread_key=thread_key,
-                use_thread_name=False,
-            ),
-            "reply": GoogleChatNotifier._build_payload(
-                reply_bundle.gchat_text,
-                cards_v2=reply_bundle.gchat_cards,
-                thread_key=thread_key,
-                use_thread_name=False,
-            ),
-        }
-        _safe_print(json.dumps(preview, indent=2, ensure_ascii=False))
+        _safe_print(json.dumps({"text": bundle.gchat_text, "cardsV2": bundle.gchat_cards}, indent=2))
         return 0
-
     notifier = GoogleChatNotifier(settings.notifications)
-
-    async def _send_both():
-        parent_res = await notifier.send(
-            open_bundle.gchat_text,
+    res = asyncio.run(
+        notifier.send(
+            bundle.gchat_text,
             space=args.space,
             channel_key=args.channel_key,
-            thread_key=thread_key,
-            cards_v2=open_bundle.gchat_cards,
-            meta={"event": "gchat_test_open"},
+            thread_key="trade-V5-SMOKE-1",
+            cards_v2=bundle.gchat_cards,
         )
-        reply_res = await notifier.send(
-            reply_bundle.gchat_text,
-            space=parent_res.space or args.space,
-            channel_key=args.channel_key,
-            thread_name=parent_res.thread_name,
-            thread_key=thread_key,
-            cards_v2=reply_bundle.gchat_cards,
-            meta={"event": "gchat_test_reply"},
-        )
-        return parent_res, reply_res
-
-    parent_res, reply_res = asyncio.run(_send_both())
-    _safe_print(json.dumps({"parent": parent_res.__dict__, "reply": reply_res.__dict__}, indent=2))
-    return 0 if (parent_res.ok and reply_res.ok) else 1
+    )
+    _safe_print(json.dumps({"ok": res.ok, "space": res.space, "thread_name": res.thread_name, "error": res.error}, indent=2))
+    return 0 if res.ok else 1
 
 
 def cli_main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-
+    if args.command == "run":
+        return _run_live_cmd(args)
     if args.command == "backtest":
         return _run_backtest_cmd(args)
-    if args.command == "walkforward":
-        return _run_walkforward_cmd(args)
-    if args.command == "report":
-        return _run_report_cmd(args)
+    if args.command == "validate":
+        return _run_validate_cmd(args)
+    if args.command == "audit-report":
+        return _run_audit_report_cmd(args)
+    if args.command == "screen-sip":
+        return _run_screen_sip_cmd(args)
     if args.command == "gchat-test":
         return _run_gchat_test_cmd(args)
-
-    mode_map = {
-        "analysis": OperatingMode.ANALYSIS_ONLY,
-        "paper": OperatingMode.PAPER_TRADING,
-        "live": OperatingMode.LIVE_TRADING,
-    }
-    settings = load_settings(
-        args.settings,
-        args.symbols_cfg,
-        mode_override=mode_map[args.mode],
-    )
-    if getattr(args, "tf", None) is not None:
-        settings = settings.model_copy(
-            update={"signal_engine": settings.signal_engine.model_copy(update={"timeframe_sec_override": args.tf})}
-        )
-    configure_logging(settings.logging)
-    orch = EngineOrchestrator(settings, show_dashboard=not args.no_dashboard)
-    orch.install_signal_handlers()
-    asyncio.run(orch.start(max_seconds=args.max_seconds))
-    return 0
+    return 1
 
 
 if __name__ == "__main__":

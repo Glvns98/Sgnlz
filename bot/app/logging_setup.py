@@ -10,6 +10,7 @@ from typing import Any
 
 from bot.config.settings import LoggingSettings
 from bot.core.models import utc_now
+from bot.strategy.vice5_brain import SignalDecision
 
 
 def configure_logging(settings: LoggingSettings) -> None:
@@ -34,30 +35,35 @@ def configure_logging(settings: LoggingSettings) -> None:
 
 
 class DecisionAuditLogger:
-    """Writes structured JSONL observability records for every management decision (Section 31)."""
+    """Writes structured JSONL observability records for every VICE-5 SignalDecision."""
 
-    def __init__(self, json_log_path: str | Path = "logs/engine.jsonl") -> None:
+    def __init__(self, json_log_path: str | Path = "logs/vice5_decisions.jsonl") -> None:
         self.path = Path(json_log_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
-    def log_decision(
+    def log_vice5_decision(
         self,
+        decision: SignalDecision,
         *,
-        trade_id: str,
-        market_state: dict[str, Any],
-        position_state: dict[str, Any],
-        decision: dict[str, Any],
-        risk_state: str,
+        trade_id: str | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
-        record = {
-            "timestamp": utc_now().isoformat(),
-            "trade_id": trade_id,
-            "market_state": market_state,
-            "position_state": position_state,
-            "decision": decision,
-            "reason": decision.get("reason"),
-            "inputs": decision.get("inputs", {}),
-            "risk_state": risk_state,
+        record: dict[str, Any] = {
+            "recorded_at": utc_now().isoformat(),
+            "timestamp_et": decision.timestamp_et,
+            "symbol": decision.symbol,
+            "state": decision.state.value,
+            "action": decision.action.value,
+            "direction": decision.direction.value,
+            "limit_price": decision.limit_price,
+            "stop_loss": decision.stop_loss,
+            "qty": decision.qty,
+            "reason_codes": list(decision.reason_codes),
+            "diagnostics": dict(decision.diagnostics),
         }
+        if trade_id:
+            record["trade_id"] = trade_id
+        if extra:
+            record["extra"] = extra
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, default=str) + "\n")

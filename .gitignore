@@ -22,6 +22,7 @@ outbox/
 node_modules/
 my-reddit-app/node_modules/
 my-reddit-app/dist/
+my-reddit-app/logs_*.txt
 .railway/
 *.db
 *.db-wal

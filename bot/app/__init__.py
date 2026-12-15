@@ -1,1 +1,1 @@
-"""Application lifecycle, structured logging, and CLI entrypoint."""
+"""Application entrypoint, VICE-5 live orchestrator, and structured audit logging."""

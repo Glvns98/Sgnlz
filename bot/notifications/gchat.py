@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 GOOGLE_CHAT_BOT_SCOPE = "https://www.googleapis.com/auth/chat.bot"
 GOOGLE_OAUTH_TOKEN_URI = "https://oauth2.googleapis.com/token"
 REPLY_OPTION_FALLBACK = "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
+REPLY_OPTION_STRICT = "REPLY_MESSAGE_OR_FAIL"
 
 _GCHAT_LONG = "#10B981"
 _GCHAT_WATCH = "#F59E0B"
@@ -325,6 +326,7 @@ class GoogleChatNotifier:
         thread_name: str | None,
         thread_key: str | None,
         channel_key: str | None,
+        reply_only: bool = False,
     ) -> GoogleChatDeliveryResult:
         token, tok_err = await self._get_access_token(session)
         if not token:
@@ -339,8 +341,18 @@ class GoogleChatNotifier:
         base = self.settings.gchat_api_base_url.rstrip("/")
         url = f"{base}/{space}/messages"
         can_use_thread_name = bool(thread_name and thread_name.strip().startswith(f"{space}/threads/"))
-        if can_use_thread_name or (thread_key and thread_key.strip()):
-            url = _append_query_param(url, "messageReplyOption", REPLY_OPTION_FALLBACK)
+        has_thread_key = bool(thread_key and thread_key.strip())
+        if reply_only and not (can_use_thread_name or has_thread_key):
+            return GoogleChatDeliveryResult(
+                ok=False,
+                space=space,
+                thread_key=thread_key,
+                via="api",
+                error="missing_gchat_thread_target",
+            )
+        if can_use_thread_name or has_thread_key:
+            reply_opt = REPLY_OPTION_STRICT if reply_only else REPLY_OPTION_FALLBACK
+            url = _append_query_param(url, "messageReplyOption", reply_opt)
 
         payload = self._build_payload(
             text,
@@ -418,10 +430,21 @@ class GoogleChatNotifier:
         thread_key: str | None,
         target_space: str | None,
         channel_key: str | None,
+        reply_only: bool = False,
     ) -> GoogleChatDeliveryResult:
         url = webhook_url
-        if thread_key and thread_key.strip():
-            url = _append_query_param(url, "messageReplyOption", REPLY_OPTION_FALLBACK)
+        has_thread_key = bool(thread_key and thread_key.strip())
+        if reply_only and not has_thread_key:
+            return GoogleChatDeliveryResult(
+                ok=False,
+                space=target_space,
+                thread_key=thread_key,
+                via="webhook",
+                error="missing_gchat_thread_target",
+            )
+        if has_thread_key:
+            reply_opt = REPLY_OPTION_STRICT if reply_only else REPLY_OPTION_FALLBACK
+            url = _append_query_param(url, "messageReplyOption", reply_opt)
         payload = self._build_payload(
             text,
             cards_v2=cards_v2,
@@ -479,6 +502,7 @@ class GoogleChatNotifier:
         thread_name: str | None = None,
         thread_key: str | None = None,
         cards_v2: list[dict[str, Any]] | None = None,
+        reply_only: bool = False,
         meta: dict[str, Any] | None = None,
     ) -> GoogleChatDeliveryResult:
         target_space = self._resolve_space(space, channel_key)
@@ -490,6 +514,7 @@ class GoogleChatNotifier:
                 "thread_name": thread_name,
                 "thread_key": thread_key,
                 "cards_v2": cards_v2,
+                "reply_only": reply_only,
                 "meta": meta or {},
             }
         )
@@ -499,6 +524,17 @@ class GoogleChatNotifier:
                 space=target_space,
                 thread_key=thread_key,
                 error="gchat_disabled",
+            )
+        if (
+            reply_only
+            and not (thread_name and thread_name.strip())
+            and not (thread_key and thread_key.strip())
+        ):
+            return GoogleChatDeliveryResult(
+                ok=False,
+                space=target_space,
+                thread_key=thread_key,
+                error="missing_gchat_thread_target",
             )
 
         webhook_url = self._resolve_webhook_url(target_space, channel_key)
@@ -526,8 +562,13 @@ class GoogleChatNotifier:
                             thread_name=thread_name,
                             thread_key=thread_key,
                             channel_key=channel_key,
+                            reply_only=reply_only,
                         )
                         if res.ok:
+                            return res
+                        if reply_only and res.error and (
+                            res.error.startswith("http_404") or "NOT_FOUND" in res.error
+                        ):
                             return res
                         last_err = res.error or last_err
                     elif via == "webhook" and webhook_url:
@@ -539,6 +580,7 @@ class GoogleChatNotifier:
                             thread_key=thread_key,
                             target_space=target_space,
                             channel_key=channel_key,
+                            reply_only=reply_only,
                         )
                         if res.ok:
                             return res

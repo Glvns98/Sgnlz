@@ -1245,6 +1245,11 @@ function parsePythonScalpSignal(
   const badge = grade ? gradeBadge(grade) : '';
   const title = `${dot} ${actionLabel} · ${name} (${symbol}) · ${tfCode}${badge ? ` · ${badge}` : ''}`.slice(0, 295);
 
+  const isVice5Msg = /\bVICE-5\b/i.test(combinedPlain);
+  const isPassiveLimitMsg = /\bPASSIVE\s+(?:RETEST\s+)?LIMIT\b/i.test(combinedPlain);
+  const vice5DiagMatch = combinedPlain.match(/VICE-5\s+(TR\s+[\d.]+[×x]\s*ATR[^\n]*)/i);
+  const vice5Summary = vice5DiagMatch ? vice5DiagMatch[1].trim() : '';
+
   const isEarlyTrendMsg = /\b(CONFIRMED|PROVISIONAL|EARLY_IGNITION|SWEEP_REVERSAL|EXHAUSTION_TURN|PULLBACK_RESUMPTION)\b/i.test(
     combinedPlain
   );
@@ -1278,13 +1283,19 @@ function parsePythonScalpSignal(
     sizeMult,
     pipValue: 0.01,
     pipUnit: 'pts',
-    regime: `⚡ ${tf} Scalp`,
-    trigger: isEarlyTrendMsg ? `Early-Trend (${tf} Scalp)` : `${tf} Squeeze Breakout`,
+    regime: isVice5Msg ? `⚡ ${tf} VICE-5` : `⚡ ${tf} Scalp`,
+    trigger: isVice5Msg
+      ? isPassiveLimitMsg
+        ? 'VICE-5 Passive Retest (2-Bar TTL)'
+        : 'VICE-5 Bar-1 Ignition'
+      : isEarlyTrendMsg
+        ? `Early-Trend (${tf} Scalp)`
+        : `${tf} Squeeze Breakout`,
     edge: trackSummary ? trackSummary.slice(0, 24) : `${tf} Live Track`,
     tf,
     session: 'Live Deriv',
     timeUtc: timeUtc.slice(0, 16),
-    horizon: 'Live until close',
+    horizon: isPassiveLimitMsg ? 'Passive limit (2-bar TTL)' : 'Live until close',
     confluence: checksHdr,
     status: 'ACTIVE',
     rLabel: '',
@@ -1292,7 +1303,7 @@ function parsePythonScalpSignal(
   };
   const detail: SignalCardDetail = {
     card,
-    regimeSummary: summaryLine,
+    regimeSummary: vice5Summary || summaryLine,
     validUntil: '',
     riskFields: [],
     mtfRows: [],
@@ -1300,7 +1311,7 @@ function parsePythonScalpSignal(
     confluencePassed: passedChecks,
     confluenceMissed: [],
     marketData: [],
-    whySetup: [],
+    whySetup: vice5Summary ? [`VICE-5 Bar-1 Telemetry: ${vice5Summary}`] : [],
     warnings: [],
     trackRecordTitle: 'Track Record',
     trackRecordSummary: trackSummary,
@@ -1401,21 +1412,21 @@ export function parseSlackMessage(
 
   // 2. Trade Lifecycle Update (reply or broadcast on a signal thread)
   const isLifecycleHeader =
-    /BREAKEVEN SECURED|PROFIT LOCKED|TRAILING STOP MOVED|STOP TIGHTENED|PARTIAL TAKEN|RISK WARNING|DANGER ZONE|EXIT WARNING|REVERSAL WARNING|MOMENTUM WARNING|TREND WEAKENING|WIN ·|SCRATCH ·|LOSS CAPPED|PARAMETER|TP1 HIT|TP2 HIT|TP3 HIT|STOP LOSS|BREAKEVEN|TRAILING STOP|EARLY EXIT|MANUAL CLOSE|TIME EXPIRY/i.test(
+    /BREAKEVEN SECURED|PROFIT LOCKED|TRAILING STOP MOVED|STOP TIGHTENED|PARTIAL TAKEN|PASSIVE RETEST FILLED|PASSIVE LIMIT CANCELLED|RISK WARNING|DANGER ZONE|EXIT WARNING|REVERSAL WARNING|MOMENTUM WARNING|TREND WEAKENING|WIN ·|SCRATCH ·|LOSS CAPPED|PARAMETER|TP1 HIT|TP2 HIT|TP3 HIT|STOP LOSS|BREAKEVEN|TRAILING STOP|EARLY EXIT|MANUAL CLOSE|TIME EXPIRY|SESSION EOD FLATTEN/i.test(
       effHeader
     );
   if (isLifecycleHeader || (msg.thread_ts && msg.thread_ts !== msg.ts)) {
     const parentTs = msg.thread_ts || msg.ts;
     const rawCombined = blocks.map(extractBlockPlainText).join(' ');
     const isFinal =
-      /Trade complete|WIN ·|SCRATCH ·|LOSS CAPPED|stop hit|exited early|Thesis invalidated|capital freed|Emergency exit|Closed|SETTLED|TP3 HIT|STOP LOSS|BREAKEVEN EXIT|TRAILING STOP HIT|EARLY EXIT|MANUAL CLOSE|TIME EXPIRY|Volatility exit|Time expiry|Structure invalidated|Momentum exit|Hard invalidation/i.test(
+      /Trade complete|WIN ·|SCRATCH ·|LOSS CAPPED|PASSIVE LIMIT CANCELLED|Session EOD flatten|EOD_FLATTEN|stop hit|exited early|Thesis invalidated|capital freed|Emergency exit|Closed|SETTLED|TP3 HIT|STOP LOSS|BREAKEVEN EXIT|TRAILING STOP HIT|EARLY EXIT|MANUAL CLOSE|TIME EXPIRY|Volatility exit|Time expiry|Structure invalidated|Momentum exit|Hard invalidation/i.test(
         effHeader + ' ' + rawCombined
       );
     const body = blocksToRedditBody(blocks, false, isFinal);
     const rMatch = (msg.text || rawCombined || body).match(/([+-]\d+\.\d+R)/);
     const rLabel = rMatch ? rMatch[1] : '';
     const kindMatch = effHeader.match(
-      /(PROFIT LOCKED|TRAILING STOP|BREAKEVEN|STOP TIGHTENED|PARTIAL|RISK WARNING|DANGER ZONE|EXIT WARNING|REVERSAL WARNING|MOMENTUM WARNING|TREND WEAKENING|WIN|SCRATCH|LOSS CAPPED|TP3|TP2|TP1|STOP LOSS|EARLY EXIT|TIME EXPIRY|MANUAL CLOSE|PARAMETER)/i
+      /(PROFIT LOCKED|TRAILING STOP|BREAKEVEN|STOP TIGHTENED|PARTIAL|PASSIVE RETEST FILLED|PASSIVE LIMIT CANCELLED|SESSION EOD FLATTEN|RISK WARNING|DANGER ZONE|EXIT WARNING|REVERSAL WARNING|MOMENTUM WARNING|TREND WEAKENING|WIN|SCRATCH|LOSS CAPPED|TP3|TP2|TP1|STOP LOSS|EARLY EXIT|TIME EXPIRY|MANUAL CLOSE|PARAMETER)/i
     );
     const kindTag = kindMatch ? kindMatch[1].toUpperCase() : 'UPDATE';
     return {

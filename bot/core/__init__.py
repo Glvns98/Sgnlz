@@ -1,1 +1,1 @@
-"""Core domain enums, models, and async event bus."""
+"""Shared enums and payload models for notification bots."""

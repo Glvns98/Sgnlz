@@ -1702,4 +1702,148 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       expect(dto.triggers[0]).toContain('Early-Trend (5m Scalp)');
     }
   });
+
+  it('parses VICE-5 Bar-1 signal cards and passive retest / EOD flatten lifecycle events cleanly', () => {
+    const vice5Sig = parseSlackMessage('metals', 'C0CK5BEUT1S', {
+      ts: '1797300000.000100',
+      text: '🟢 LONG · Gold/USD (frxXAUUSD) · M5 · PASSIVE LIMIT · Entry 2,650.00 · SL 2,642.00 · Est. TP 2,666.00 (1:2.0) · 🏆 A (86/100)',
+      attachments: [
+        {
+          color: '#00D68F',
+          blocks: [
+            { type: 'header', text: { type: 'plain_text', text: 'LONG · Gold/USD (frxXAUUSD)' } },
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'tag', text: 'LONG', color: 'green' },
+                    { type: 'tag', text: 'M5', color: 'blue' },
+                    { type: 'tag', text: 'VICE-5', color: 'indigo' },
+                    { type: 'tag', text: 'PASSIVE LIMIT · 2-BAR TTL', color: 'orange' },
+                    { type: 'tag', text: 'A · 86/100', color: 'yellow' },
+                    { type: 'tag', text: 'R:R 1:2.0', color: 'indigo' },
+                  ],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    {
+                      type: 'text',
+                      text: 'TP3 2,666.00  +2.0R · +0.60% · Runner\nTP2 2,662.00  +1.5R · +0.45% · 50% Partial + BE\nTP1 2,658.00  +1.0R · +0.30% · Ratchet\nENTRY 2,650.00  Passive Limit (2-bar TTL)\nSTOP 2,642.00  -1.0R · 1.75× ATR · -0.30%\nVICE-5  TR 2.35× ATR · ER 0.64 · VCR 0.72 · Cost 3.8% ATR',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'context',
+              elements: [{ type: 'mrkdwn', text: '*Entry* › BE › Lock › Trail › Exit · 🥇 #metals · ID: `V5-XAU-001`' }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(vice5Sig?.kind).toBe('signal');
+    if (vice5Sig?.kind === 'signal') {
+      expect(vice5Sig.symbol).toBe('frxXAUUSD');
+      expect(vice5Sig.card.regime).toBe('⚡ 5m VICE-5');
+      expect(vice5Sig.card.trigger).toBe('VICE-5 Passive Retest (2-Bar TTL)');
+      expect(vice5Sig.detail.regimeSummary).toContain('TR 2.35× ATR');
+      expect(vice5Sig.card.atrMult).toBe('1.75× ATR');
+    }
+
+    const filled = parseSlackMessage('metals', 'C0CK5BEUT1S', {
+      ts: '1797300300.000100',
+      thread_ts: '1797300000.000100',
+      text: '✅ PASSIVE RETEST FILLED · Gold/USD (frxXAUUSD) · Filled at 2,650.00 · Protective SL 2,642.00 active',
+      attachments: [
+        {
+          color: '#00D68F',
+          blocks: [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [{ type: 'tag', text: '✅ PASSIVE RETEST FILLED', color: 'green' }],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [{ type: 'text', text: 'Filled: 2,650.00 · Protective SL: 2,642.00' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(filled?.kind).toBe('lifecycle');
+    if (filled?.kind === 'lifecycle') {
+      expect(filled.isFinal).toBe(false);
+      expect(filled.kindTag).toBe('PASSIVE RETEST FILLED');
+    }
+
+    const cancelled = parseSlackMessage('metals', 'C0CK5BEUT1S', {
+      ts: '1797300600.000100',
+      thread_ts: '1797300000.000100',
+      text: '🚫 PASSIVE LIMIT CANCELLED · Gold/USD (frxXAUUSD) · Unfilled after 2-bar TTL',
+      attachments: [
+        {
+          color: '#64748B',
+          blocks: [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [{ type: 'tag', text: '🚫 PASSIVE LIMIT CANCELLED', color: 'gray' }],
+                },
+                {
+                  type: 'rich_text_quote',
+                  elements: [{ type: 'text', text: 'Cancelled Limit: 2,650.00\nReason: Unfilled after 2-bar TTL · expired cleanly' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(cancelled?.kind).toBe('lifecycle');
+    if (cancelled?.kind === 'lifecycle') {
+      expect(cancelled.isFinal).toBe(true);
+      expect(cancelled.kindTag).toBe('PASSIVE LIMIT CANCELLED');
+    }
+
+    const eodClose = parseSlackMessage('metals', 'C0CK5BEUT1S', {
+      ts: '1797300900.000100',
+      thread_ts: '1797300000.000100',
+      text: '🏆 WIN · +1.42R · Gold/USD (frxXAUUSD) · 🕒 Session EOD flatten',
+      attachments: [
+        {
+          color: '#F5B700',
+          blocks: [
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_section',
+                  elements: [
+                    { type: 'tag', text: '🏆 WIN · +1.42R', color: 'yellow' },
+                    { type: 'tag', text: '🕒 Session EOD flatten', color: 'gray' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(eodClose?.kind).toBe('lifecycle');
+    if (eodClose?.kind === 'lifecycle') {
+      expect(eodClose.isFinal).toBe(true);
+      expect(eodClose.rLabel).toBe('+1.42R');
+    }
+  });
 });

@@ -129,7 +129,14 @@ class NotificationRouter:
                 meta={"priority": AlertPriority.NOTICE.value, "trade_id": trade_id, "event": "opened"},
             )
         gchat_res = GoogleChatDeliveryResult(ok=False)
+        gchat_signal_mention = (self.settings.gchat_signal_mention or "").strip()
         effective_gchat_text = gchat_text if gchat_text is not None else slack_text
+        if gchat_signal_mention:
+            if effective_gchat_text:
+                if gchat_signal_mention not in effective_gchat_text:
+                    effective_gchat_text = f"{gchat_signal_mention} {effective_gchat_text}"
+            elif gchat_cards:
+                effective_gchat_text = gchat_signal_mention
         if AlertPriority.NOTICE >= self.settings.min_gchat_priority and (
             effective_gchat_text or gchat_cards
         ):
@@ -139,6 +146,7 @@ class NotificationRouter:
                 channel_key=gchat_channel_key,
                 thread_key=gchat_thread_key or f"trade-{trade_id}",
                 cards_v2=gchat_cards,
+                reply_only=False,
                 meta={"priority": AlertPriority.NOTICE.value, "trade_id": trade_id, "event": "opened"},
             )
         reddit_res = RedditDeliveryResult(ok=False)
@@ -172,9 +180,11 @@ class NotificationRouter:
         gchat_thread_key: str | None = None,
         gchat_text: str | None = None,
         gchat_cards: list[dict[str, Any]] | None = None,
+        gchat_skip: bool = False,
+        bypass_cooldown: bool = False,
     ) -> tuple[SlackDeliveryResult, RedditDeliveryResult, GoogleChatDeliveryResult]:
         now = utc_now()
-        if not self._can_send(dedupe_key, priority, now):
+        if not bypass_cooldown and not self._can_send(dedupe_key, priority, now):
             return (
                 SlackDeliveryResult(ok=False, error="cooldown_filtered"),
                 RedditDeliveryResult(ok=False, error="cooldown_filtered"),
@@ -197,7 +207,11 @@ class NotificationRouter:
 
         gchat_mention = (self.settings.gchat_alert_mention or "").strip()
         final_gchat_text = gchat_text if gchat_text is not None else slack_text
-        if gchat_mention and priority >= AlertPriority.WARNING:
+        if (
+            self.settings.gchat_mention_on_updates
+            and gchat_mention
+            and priority >= AlertPriority.WARNING
+        ):
             if gchat_mention not in final_gchat_text:
                 final_gchat_text = f"{gchat_mention} {final_gchat_text}"
 
@@ -216,7 +230,9 @@ class NotificationRouter:
                 meta={"priority": priority.value, "trade_id": trade_id, "label": label},
             )
         gchat_res = GoogleChatDeliveryResult(ok=False)
-        if priority >= self.settings.min_gchat_priority:
+        if gchat_skip:
+            gchat_res = GoogleChatDeliveryResult(ok=False, error="gchat_parent_missing")
+        elif priority >= self.settings.min_gchat_priority:
             gchat_res = await self.gchat.send(
                 final_gchat_text,
                 space=gchat_space,
@@ -224,6 +240,7 @@ class NotificationRouter:
                 thread_name=gchat_thread_name,
                 thread_key=gchat_thread_key or f"trade-{trade_id}",
                 cards_v2=gchat_cards,
+                reply_only=self.settings.gchat_strict_thread_replies,
                 meta={"priority": priority.value, "trade_id": trade_id, "label": label},
             )
         reddit_res = RedditDeliveryResult(ok=False)

@@ -13,6 +13,7 @@ Only real engine values are rendered. Estimated targets are always labelled as e
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,7 +31,70 @@ from bot.core.models import (
     Position,
     TradeSignal,
 )
-from bot.deriv.discovery import normalize_symbol_description
+
+_HZ_VOL_RE = re.compile(r"^1HZ(\d+)V$", re.IGNORECASE)
+_STD_VOL_RE = re.compile(r"^R_(\d+)$", re.IGNORECASE)
+_BOOM_RE = re.compile(r"^BOOM(\d+)N?$", re.IGNORECASE)
+_CRASH_RE = re.compile(r"^CRASH(\d+)N?$", re.IGNORECASE)
+_JUMP_RE = re.compile(r"^JD(\d+)$", re.IGNORECASE)
+_RANGE_RE = re.compile(r"^RB(\d+)$", re.IGNORECASE)
+_BASKET_RE = re.compile(r"^WLD([A-Z]{3})$", re.IGNORECASE)
+_FRX_RE = re.compile(r"^FRX([A-Z]{3})([A-Z]{3})$", re.IGNORECASE)
+_CRYPTO_RE = re.compile(r"^CRY([A-Z]{2,6})USD$", re.IGNORECASE)
+
+_CANONICAL_SYMBOL_NAMES: dict[str, str] = {
+    "OTC_DJI": "Wall Street 30",
+    "OTC_NDX": "US Tech 100",
+    "OTC_SPC": "US 500",
+    "OTC_AS51": "Australia 200",
+    "OTC_HSI": "Hong Kong 50",
+    "OTC_N225": "Japan 225",
+    "OTC_AEX": "Netherlands 25",
+    "OTC_FCHI": "France 40",
+    "OTC_FTSE": "UK 100",
+    "OTC_GDAXI": "Germany 40",
+    "OTC_SSMI": "Swiss 20",
+    "OTC_SX5E": "Euro 50",
+    "RDBEAR": "Bear Market Index",
+    "RDBULL": "Bull Market Index",
+    "STPRNG": "Step Index 100",
+    "STPRNG2": "Step Index 200",
+    "STPRNG3": "Step Index 300",
+    "STPRNG4": "Step Index 400",
+    "STPRNG5": "Step Index 500",
+    "FRXXAUUSD": "Gold/USD",
+    "FRXXAGUSD": "Silver/USD",
+    "FRXXPDUSD": "Palladium/USD",
+    "FRXXPTUSD": "Platinum/USD",
+    "WLDXAU": "Gold Basket",
+}
+
+
+def normalize_symbol_description(symbol: str, raw_name: str = "") -> str:
+    """Return a clean, unambiguous Deriv instrument name across all asset classes."""
+    sym = (symbol or "").strip().upper()
+    if sym in _CANONICAL_SYMBOL_NAMES:
+        return _CANONICAL_SYMBOL_NAMES[sym]
+    if m := _HZ_VOL_RE.match(sym):
+        return f"Volatility {m.group(1)} (1s) Index"
+    if m := _STD_VOL_RE.match(sym):
+        return f"Volatility {m.group(1)} Index"
+    if m := _BOOM_RE.match(sym):
+        return f"Boom {m.group(1)} Index"
+    if m := _CRASH_RE.match(sym):
+        return f"Crash {m.group(1)} Index"
+    if m := _JUMP_RE.match(sym):
+        return f"Jump {m.group(1)} Index"
+    if m := _RANGE_RE.match(sym):
+        return f"Range Break {m.group(1)} Index"
+    if m := _BASKET_RE.match(sym):
+        return f"{m.group(1).upper()} Basket"
+    if m := _FRX_RE.match(sym):
+        return f"{m.group(1).upper()}/{m.group(2).upper()}"
+    if m := _CRYPTO_RE.match(sym):
+        return f"{m.group(1).upper()}/USD"
+    cleaned = " ".join((raw_name or "").split()).strip()
+    return cleaned or symbol
 
 # ---------------------------------------------------------------------------
 # Chromatic Palette (Slack attachment sidebar)
@@ -350,6 +414,7 @@ _EXIT_LABEL: dict[ExitReason, str] = {
     ExitReason.ABNORMAL_REGIME: "🚨 Volatility exit",
     ExitReason.HARD_INVALIDATION: "🚨 Hard invalidation",
     ExitReason.TAKE_PROFIT: "🎯 Target reached",
+    ExitReason.EOD_FLATTEN: "🕒 Session EOD flatten",
 }
 
 
@@ -433,12 +498,27 @@ def build_trade_opened_bundle(
     # ---- Reddit (Tight editorial Markdown, zero tables, zero ASCII) ----
     meta_pills = [f"`{tf_code}`"]
     is_et2 = signal.metadata.get("engine") == "early_trend_v2"
+    is_vice5 = signal.metadata.get("engine") == "vice5"
+    vice5_order_action = str(signal.metadata.get("order_action", ""))
+    is_passive_retest = is_vice5 and vice5_order_action == "PLACE_PASSIVE_RETEST_LIMIT"
+    vice5_diag = signal.metadata.get("diagnostics") if is_vice5 and isinstance(signal.metadata.get("diagnostics"), dict) else {}
+    vice5_exit_label = str(signal.metadata.get("exit_mode_label", "")) if is_vice5 else ""
+    entry_exec_label = (
+        "Passive Limit (2-bar TTL)"
+        if is_passive_retest
+        else ("Marketable Limit" if is_vice5 else "Market")
+    )
     sig_status = str(signal.metadata.get("signal_status", "CONFIRMED"))
     raw_size_mult = signal.metadata.get("size_multiplier")
     size_mult_val = float(raw_size_mult) if (is_et2 and raw_size_mult is not None) else None
     raw_sl_atr = signal.metadata.get("sl_atr_multiple")
-    sl_atr_val = float(raw_sl_atr) if (is_et2 and raw_sl_atr is not None) else None
-    if is_et2:
+    sl_atr_val = float(raw_sl_atr) if ((is_et2 or is_vice5) and raw_sl_atr is not None) else None
+    if is_vice5:
+        meta_pills.append("**VICE-5 BAR-1**")
+        meta_pills.append("`PASSIVE RETEST LIMIT`" if is_passive_retest else "`MARKETABLE LIMIT`")
+        if vice5_exit_label:
+            meta_pills.append(f"`{vice5_exit_label}`")
+    elif is_et2:
         prog_pct = round(float(signal.metadata.get("bar_progress", 1.0)) * 100)
         status_label = f"PROVISIONAL ({prog_pct}% FORMING {tf_code})" if sig_status == "PROVISIONAL" else f"CONFIRMED (CLOSED {tf_code})"
         meta_pills.append(f"**{status_label}**")
@@ -463,22 +543,52 @@ def build_trade_opened_bundle(
         pct_str = _move_pct_str(price, entry)
         suffix = "  " if idx < len(rows) - 1 else ""
         if label == "ENTRY":
-            quote_lines.append(f"> **📍 ENTRY · `{px_str}`** · Market{suffix}")
+            quote_lines.append(f"> **📍 ENTRY · `{px_str}`** · {entry_exec_label}{suffix}")
         elif label == "STOP":
             sl_atr_bit = f" · {sl_atr_val:.2f}× ATR" if sl_atr_val is not None else ""
             quote_lines.append(f"> 🛑 **STOP** · `{px_str}` · `{r_str}` ({pct_str}{sl_atr_bit}){suffix}")
         else:
             quote_lines.append(f"> 🎯 **{label}** · `{px_str}` · `{r_str}` ({pct_str}){suffix}")
 
+    vice5_telemetry_str = ""
+    if is_vice5 and vice5_diag:
+        t_bits = []
+        if "tr_mult" in vice5_diag:
+            t_bits.append(f"TR {float(vice5_diag['tr_mult']):.2f}× ATR")
+        if "er10" in vice5_diag:
+            t_bits.append(f"ER {float(vice5_diag['er10']):.2f}")
+        if "vcr_prev" in vice5_diag:
+            t_bits.append(f"VCR {float(vice5_diag['vcr_prev']):.2f}")
+        if float(vice5_diag.get("has_volume", 1.0)) >= 0.5 and "rvol_bar" in vice5_diag:
+            t_bits.append(f"RVOL {float(vice5_diag['rvol_bar']):.2f}×")
+        if "cost_to_atr" in vice5_diag:
+            t_bits.append(f"Cost {float(vice5_diag['cost_to_atr']) * 100:.1f}% ATR")
+        vice5_telemetry_str = " · ".join(t_bits)
+    is_vice5_mode_b = is_vice5 and str(signal.metadata.get("exit_mode", "")) == "MODE_B_HYBRID_SCALP"
+
+    def _target_role_for(lbl: str) -> str:
+        if is_vice5:
+            if is_vice5_mode_b and lbl == "TP2":
+                return "50% Partial + BE"
+            if lbl == "TP1":
+                return "Ratchet"
+        return _TARGET_ROLE.get(lbl, "Target")
+
     reddit_lines = [
         f"### {emoji} {dir_label} — {_symbol_label(position.symbol, symbol_cfg.description or position.symbol)}",
         " · ".join(meta_pills),
         "",
         "\n".join(quote_lines),
-        "",
-        f"**Stage:** {_stage_trail(0, reddit=True)}  ",
-        f"^({est_note} · Live updates follow in this thread · ID: {position.trade_id})",
     ]
+    if vice5_telemetry_str:
+        reddit_lines.append(f"  \n**VICE-5 Bar-1:** `{vice5_telemetry_str}`")
+    reddit_lines.extend(
+        [
+            "",
+            f"**Stage:** {_stage_trail(0, reddit=True)}  ",
+            f"^({est_note} · Live updates follow in this thread · ID: {position.trade_id})",
+        ]
+    )
     reddit_md = "\n".join(reddit_lines)
 
     # ---- Slack (Clean Block Kit rich_text + colored tags + quote rail) ----
@@ -488,7 +598,18 @@ def build_trade_opened_bundle(
         _rt_text(" "),
         _rt_tag(tf_code, "blue", bold=True),
     ]
-    if is_et2:
+    if is_vice5:
+        ribbon_elems.extend([
+            _rt_text(" "),
+            _rt_tag("VICE-5", "indigo", bold=True),
+            _rt_text(" "),
+            _rt_tag(
+                "PASSIVE LIMIT · 2-BAR TTL" if is_passive_retest else "MARKETABLE LIMIT",
+                "orange" if is_passive_retest else "blue",
+                bold=True,
+            ),
+        ])
+    elif is_et2:
         ribbon_elems.extend([
             _rt_text(" "),
             _rt_tag(
@@ -524,7 +645,7 @@ def build_trade_opened_bundle(
                     _rt_tag("ENTRY", "blue", bold=True),
                     _rt_text(" "),
                     _rt_text(px_str, bold=True, code=True),
-                    _rt_text("  Market"),
+                    _rt_text(f"  {entry_exec_label}"),
                 ]
             )
         elif label == "STOP":
@@ -539,7 +660,7 @@ def build_trade_opened_bundle(
             )
         else:
             is_top = label in ("TP3", "TARGET")
-            role = _TARGET_ROLE.get(label, "Target")
+            role = _target_role_for(label)
             quote_elems.extend(
                 [
                     _rt_tag(label, "green", bold=is_top),
@@ -548,6 +669,22 @@ def build_trade_opened_bundle(
                     _rt_text(f"  {r_str} · {pct_str} · {role}"),
                 ]
             )
+    if vice5_telemetry_str:
+        quote_elems.extend(
+            [
+                _rt_text("\n"),
+                _rt_tag("VICE-5", "gray", bold=True),
+                _rt_text(f"  {vice5_telemetry_str}"),
+            ]
+        )
+    if is_vice5 and vice5_exit_label:
+        quote_elems.extend(
+            [
+                _rt_text("\n"),
+                _rt_tag("EXIT PLAN", "indigo", bold=True),
+                _rt_text(f"  {vice5_exit_label}"),
+            ]
+        )
 
     blocks: list[dict[str, Any]] = [
         {"type": "header", "text": {"type": "plain_text", "text": header_plain, "emoji": True}},
@@ -573,9 +710,10 @@ def build_trade_opened_bundle(
         f"{emoji} {dir_label}",
         f"{desc} ({position.symbol})",
         tf_code,
-        f"Entry {entry_px}",
-        f"SL {format_price(sl)}",
     ]
+    if is_vice5:
+        slack_parts.append("PASSIVE LIMIT" if is_passive_retest else "VICE-5")
+    slack_parts.extend([f"Entry {entry_px}", f"SL {format_price(sl)}"])
     if tp_px is not None and rr_txt:
         slack_parts.append(f"{'Est. TP' if estimated else 'TP'} {format_price(tp_px)} ({rr_txt})")
     if has_strength:
@@ -583,7 +721,11 @@ def build_trade_opened_bundle(
 
     # ---- Google Chat (MD3 Multi-Column Cards v2 + compact push text) ----
     gchat_sub_bits = [tf_code]
-    if is_et2:
+    if is_vice5:
+        gchat_sub_bits.append("VICE-5 PASSIVE LIMIT (2-BAR TTL)" if is_passive_retest else "VICE-5 BAR-1")
+        if vice5_exit_label:
+            gchat_sub_bits.append(vice5_exit_label)
+    elif is_et2:
         prog_pct = round(float(signal.metadata.get("bar_progress", 1.0)) * 100)
         gchat_sub_bits.append(
             f"PROVISIONAL ({prog_pct}% FORMING {tf_code})" if sig_status == "PROVISIONAL" else f"CONFIRMED (CLOSED {tf_code})"
@@ -607,7 +749,7 @@ def build_trade_opened_bundle(
                             _gchat_metric_tile(
                                 "ENTRY",
                                 _gchat_font(entry_px, _GCHAT_BLUE, bold=True),
-                                f"Market · {tf_code}",
+                                f"{entry_exec_label} · {tf_code}",
                                 "my_location",
                             )
                         ]
@@ -645,7 +787,7 @@ def build_trade_opened_bundle(
             _gchat_metric_tile(
                 "QUALITY",
                 _gchat_font(f"{grade_badge} ({score}/100)", _GCHAT_WIN, bold=True),
-                symbol_cfg.reddit_flair,
+                vice5_telemetry_str if vice5_telemetry_str else symbol_cfg.reddit_flair,
                 "bolt",
             )
             if has_strength
@@ -661,7 +803,7 @@ def build_trade_opened_bundle(
         pct_str = _move_pct_str(price, entry)
         if label == "ENTRY":
             gchat_ladder_lines.append(
-                f"📍 {_gchat_font(f'ENTRY · {px_str}', _GCHAT_BLUE, bold=True)} · <i>Market</i>"
+                f"📍 {_gchat_font(f'ENTRY · {px_str}', _GCHAT_BLUE, bold=True)} · <i>{_gchat_esc(entry_exec_label)}</i>"
             )
         elif label == "STOP":
             sl_atr_bit = f" · {sl_atr_val:.2f}× ATR" if sl_atr_val is not None else ""
@@ -669,7 +811,7 @@ def build_trade_opened_bundle(
                 f"🛑 {_gchat_font(f'STOP · {px_str}', _GCHAT_CRITICAL, bold=True)} · {_gchat_esc(r_str)}{_gchat_esc(sl_atr_bit)} ({_gchat_esc(pct_str)})"
             )
         else:
-            role = _TARGET_ROLE.get(label, "Target")
+            role = _target_role_for(label)
             gchat_ladder_lines.append(
                 f"🎯 {_gchat_font(f'{label} · {px_str}', _GCHAT_LONG, bold=True)} · {_gchat_esc(r_str)} ({_gchat_esc(pct_str)}) · <i>{_gchat_esc(role)}</i>"
             )
@@ -702,7 +844,7 @@ def build_trade_opened_bundle(
                                     "startIcon": {"materialIcon": {"name": "timeline"}},
                                     "topLabel": "STAGE PROGRESSION",
                                     "text": _stage_trail_html(0),
-                                    "bottomLabel": f"{est_note} · Live updates in thread · {symbol_cfg.reddit_flair} · ID: {position.trade_id}",
+                                    "bottomLabel": f"{est_note} · Follow thread for live updates · {symbol_cfg.reddit_flair} · ID: {position.trade_id}",
                                     "wrapText": True,
                                 }
                             }
@@ -788,12 +930,28 @@ def build_management_comment_bundle(
     sym_md = _symbol_label(position.symbol, symbol_cfg.description)
     sym_plain = _symbol_plain(position.symbol, symbol_cfg.description)
 
+    partial_banked_r = (
+        float(event.decision.inputs["locked_r"])
+        if action == ManagementAction.REDUCE and "locked_r" in event.decision.inputs
+        else None
+    )
+    partial_note_md = (
+        f" · Banked **`{partial_banked_r:+.2f}R`** (50% scaled out)"
+        if partial_banked_r is not None
+        else ""
+    )
+    partial_note_plain = (
+        f" · Banked {partial_banked_r:+.2f}R (50% scaled out)"
+        if partial_banked_r is not None
+        else ""
+    )
+
     # ---- Reddit (Tight organized quote card) ----
     reddit_lines = [
         f"### {icon} {action_title} — {emoji} {dir_label} · {sym_md}",
         f"**`{cur:+.2f}R`** · {health} · `{dur_str}`",
         "",
-        f"> **Price:** `{cur_px}` (`{cur:+.2f}R`) · Entry `{entry_px}`  ",
+        f"> **Price:** `{cur_px}` (`{cur:+.2f}R`) · Entry `{entry_px}`{partial_note_md}  ",
         f"> **Stop:** `{old_px}` ➜ **`{new_px}`** · Locked **`{locked:+.2f}R`**  ",
         f"> **Peak:** `{event.mfe_r:+.2f}R` · **Next:** {next_str}",
         "",
@@ -827,6 +985,7 @@ def build_management_comment_bundle(
         _rt_text(cur_px, bold=True, code=True),
         _rt_text(f" ({cur:+.2f}R) · Entry "),
         _rt_text(entry_px, code=True),
+        *([_rt_text(partial_note_plain, bold=True)] if partial_note_plain else []),
         _rt_text("\nStop: ", bold=True),
         _rt_text(old_px, code=True),
         _rt_text(" ➜ "),
@@ -888,7 +1047,11 @@ def build_management_comment_bundle(
                                                 _gchat_metric_tile(
                                                     "NEW STOP",
                                                     f"{_gchat_esc(old_px)} ➜ {_gchat_font(new_px, gchat_lock_color, bold=True)}",
-                                                    f"Locked {locked:+.2f}R",
+                                                    (
+                                                        f"Locked {locked:+.2f}R · Banked {partial_banked_r:+.2f}R (50%)"
+                                                        if partial_banked_r is not None
+                                                        else f"Locked {locked:+.2f}R"
+                                                    ),
                                                     "verified_user",
                                                 )
                                             ]
@@ -1265,5 +1428,180 @@ def build_trade_closed_comment_bundle(
         slack_blocks=slack_blocks,
         slack_color=color,
         gchat_text=gchat_text,
+        gchat_cards=gchat_cards,
+    )
+
+
+_PENDING_REASON_LABEL: dict[str, str] = {
+    "PASSIVE_RETEST_LIMIT_FILLED": "Retest limit filled · position active",
+    "PASSIVE_RETEST_TTL_EXPIRED": "Unfilled after 2-bar TTL · expired cleanly",
+    "PASSIVE_RETEST_CANCELLED_SESSION_OR_NEWS": "Cancelled at session close or macro blackout",
+    "PASSIVE_RETEST_CANCELLED_INSUFFICIENT_EQUITY": "Cancelled · below min unit size",
+}
+
+
+def build_pending_order_comment_bundle(
+    position: Position,
+    symbol_cfg: SymbolProfile,
+    *,
+    filled: bool,
+    reason: str,
+    fill_price: float | None = None,
+) -> CommentBundle:
+    """Thread update when a VICE-5 passive retest limit order fills or cancels/expires."""
+    emoji, dir_label = _action_meta(position.direction)
+    desc = normalize_symbol_description(position.symbol, symbol_cfg.description)
+    sym_md = _symbol_label(position.symbol, symbol_cfg.description)
+    sym_plain = _symbol_plain(position.symbol, symbol_cfg.description)
+    px = format_price(fill_price if fill_price is not None else position.entry_price)
+    sl_px = format_price(position.current_stop)
+    human_reason = _PENDING_REASON_LABEL.get(reason.strip(), reason.strip() or ("Retest filled" if filled else "Cancelled"))
+
+    if filled:
+        icon, title_txt, tag_color, color, gchat_col = (
+            "✅",
+            "PASSIVE RETEST FILLED",
+            "green",
+            COLOR_LONG,
+            _GCHAT_LONG,
+        )
+        detail = f"**Entry:** `{px}` · **Protective SL:** `{sl_px}` · {human_reason}"
+        detail_plain = f"Filled at {px} · Protective SL {sl_px} active"
+        stage_idx = 0
+    else:
+        icon, title_txt, tag_color, color, gchat_col = (
+            "🚫",
+            "PASSIVE LIMIT CANCELLED",
+            "gray",
+            COLOR_SCRATCH,
+            _GCHAT_SCRATCH,
+        )
+        detail = f"**Limit:** `{px}` · **Reason:** {human_reason}"
+        detail_plain = f"Pending limit {px} cancelled · {human_reason}"
+        stage_idx = 4
+
+    reddit_md = "\n".join(
+        [
+            f"### {icon} {title_txt} — {emoji} {dir_label} · {sym_md}",
+            f"{human_reason}",
+            "",
+            f"> {detail}",
+            "",
+            f"**Stage:** {_stage_trail(stage_idx, reddit=True)}  ",
+            f"^(VICE-5 passive retest lifecycle · ID: {position.trade_id})",
+        ]
+    )
+
+    quote_elems: list[dict[str, Any]] = (
+        [
+            _rt_text("Filled: ", bold=True),
+            _rt_text(px, bold=True, code=True),
+            _rt_text(" · Protective SL: ", bold=True),
+            _rt_text(sl_px, bold=True, code=True),
+            _rt_text(f"\nStatus: {human_reason}"),
+        ]
+        if filled
+        else [
+            _rt_text("Cancelled Limit: ", bold=True),
+            _rt_text(px, code=True),
+            _rt_text(f"\nReason: {human_reason}"),
+        ]
+    )
+
+    slack_blocks: list[dict[str, Any]] = [
+        {
+            "type": "rich_text",
+            "elements": [
+                {
+                    "type": "rich_text_section",
+                    "elements": [
+                        _rt_tag(f"{icon} {title_txt}", tag_color, bold=True),
+                        _rt_text(f"  {dir_label} · ", bold=True),
+                        _rt_text(f"{desc} " if desc.upper() != position.symbol.upper() else ""),
+                        _rt_text(position.symbol, code=True),
+                    ],
+                },
+                {
+                    "type": "rich_text_quote",
+                    "elements": quote_elems,
+                },
+            ],
+        },
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": f"{_stage_trail(stage_idx, reddit=False)} · VICE-5 passive retest · ID: `{position.trade_id}`",
+                }
+            ],
+        },
+    ]
+    slack_text = f"{icon} {title_txt} · {sym_plain} · {detail_plain}"
+    gchat_left = _gchat_metric_tile(
+        "LIMIT FILLED" if filled else "CANCELLED LIMIT",
+        _gchat_font(px, gchat_col, bold=True),
+        human_reason,
+        "check_circle" if filled else "cancel",
+    )
+    gchat_right = (
+        _gchat_metric_tile(
+            "PROTECTIVE SL",
+            _gchat_font(sl_px, _GCHAT_CRITICAL, bold=True),
+            "-1.0R · Monotonic defense active",
+            "shield",
+        )
+        if filled
+        else _gchat_metric_tile(
+            "ORDER STATUS",
+            _gchat_font("CLOSED · NO FILL", _GCHAT_SCRATCH, bold=True),
+            "Zero capital risked",
+            "do_not_disturb_on",
+        )
+    )
+    gchat_cards: list[dict[str, Any]] = [
+        {
+            "cardId": f"pending-{position.trade_id}-{'fill' if filled else 'cancel'}"[:64],
+            "card": {
+                "header": {
+                    "title": f"{icon} {title_txt}",
+                    "subtitle": f"{emoji} {dir_label} · {sym_plain}",
+                },
+                "sections": [
+                    {
+                        "widgets": [
+                            {
+                                "columns": {
+                                    "columnItems": [
+                                        _gchat_col_item([gchat_left]),
+                                        _gchat_col_item([gchat_right]),
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "widgets": [
+                            {
+                                "decoratedText": {
+                                    "startIcon": {"materialIcon": {"name": "timeline"}},
+                                    "topLabel": "STAGE PROGRESSION",
+                                    "text": _stage_trail_html(stage_idx),
+                                    "bottomLabel": f"VICE-5 passive retest · ID: {position.trade_id}",
+                                    "wrapText": True,
+                                }
+                            }
+                        ]
+                    },
+                ],
+            },
+        }
+    ]
+    return CommentBundle(
+        reddit_markdown=reddit_md,
+        slack_text=slack_text,
+        slack_blocks=slack_blocks,
+        slack_color=color,
+        gchat_text=slack_text,
         gchat_cards=gchat_cards,
     )

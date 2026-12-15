@@ -1,61 +1,16 @@
-"""Shared test fixtures for deterministic market data, settings, and temporary SQLite stores."""
+"""Shared test fixtures for notification payload snapshots."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from pathlib import Path
 
-import numpy as np
-import pandas as pd
-import pytest
-
-from bot.backtest.replay import generate_synthetic_deriv_candles
-from bot.config.settings import (
-    DashboardSettings,
-    DerivSettings,
-    EngineSettings,
-    LoggingSettings,
-    ManagementSettings,
-    NotificationSettings,
-    RiskSettings,
-    SqueezeSettings,
-    StorageSettings,
-    SymbolProfile,
-)
 from bot.core.enums import (
     MarketRegime,
     MomentumState,
     MomentumTransition,
-    OperatingMode,
     SqueezeState,
 )
-from bot.core.models import Candle, MarketStateSnapshot, SqueezeSnapshot
-from bot.storage.database import SQLiteStorageEngine
-
-
-def make_ohlc_df(n: int = 180, seed: int = 11) -> pd.DataFrame:
-    rng = np.random.default_rng(seed)
-    idx = pd.date_range("2026-01-01", periods=n, freq="15min", tz="UTC")
-    vols = np.concatenate(
-        [
-            np.full(min(n, 45), 1.2),
-            np.full(max(0, min(n - 45, 35)), 0.12),
-            np.full(max(0, min(n - 80, 40)), 1.4),
-            np.full(max(0, n - 120), 0.9),
-        ]
-    )[:n]
-    drifts = np.concatenate(
-        [
-            np.zeros(min(n, 45)),
-            np.zeros(max(0, min(n - 45, 35))),
-            np.full(max(0, min(n - 80, 40)), 0.45),
-            np.full(max(0, n - 120), -0.35),
-        ]
-    )[:n]
-    close = 100.0 + np.cumsum(drifts + rng.normal(0.0, vols, size=n))
-    high = close + np.abs(rng.normal(0.35, 0.15, size=n)) * np.maximum(vols, 0.25)
-    low = close - np.abs(rng.normal(0.35, 0.15, size=n)) * np.maximum(vols, 0.25)
-    return pd.DataFrame({"high": high, "low": low, "close": close}, index=idx)
+from bot.core.models import MarketStateSnapshot, SqueezeSnapshot
 
 
 def make_market_state(
@@ -115,40 +70,3 @@ def make_market_state(
         volatility_ratio=volatility_ratio,
         **extra_fields,  # type: ignore[arg-type]
     )
-
-
-@pytest.fixture
-def test_settings(tmp_path: Path) -> EngineSettings:
-    return EngineSettings(
-        mode=OperatingMode.PAPER_TRADING,
-        deriv=DerivSettings(app_id="1089", token=None),
-        squeeze=SqueezeSettings(),
-        risk=RiskSettings(),
-        management=ManagementSettings(),
-        storage=StorageSettings(sqlite_path=str(tmp_path / "test.db")),
-        notifications=NotificationSettings(reddit_outbox_dir=str(tmp_path / "reddit")),
-        dashboard=DashboardSettings(enabled=False),
-        logging=LoggingSettings(
-            json_log_path=str(tmp_path / "engine.jsonl"),
-            text_log_path=str(tmp_path / "engine.log"),
-        ),
-        symbols={
-            "R_100": SymbolProfile(symbol="R_100", enabled=True, multiplier=20.0),
-            "R_75": SymbolProfile(symbol="R_75", enabled=True, multiplier=25.0),
-        },
-        config_version="testv1",
-    )
-
-
-@pytest.fixture
-def temp_storage(tmp_path: Path):
-    store = SQLiteStorageEngine(tmp_path / "unit.db")
-    try:
-        yield store
-    finally:
-        store.close()
-
-
-@pytest.fixture
-def synthetic_candles() -> list[Candle]:
-    return generate_synthetic_deriv_candles("R_100", bars=320, seed=77)

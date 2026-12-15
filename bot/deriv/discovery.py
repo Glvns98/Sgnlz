@@ -1,77 +1,13 @@
-"""Dynamic Deriv symbol discovery and 12-channel market-group routing."""
+"""Dynamic Deriv symbol discovery and 12-channel market-group routing for VICE-5."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any
 
 from bot.config.settings import SymbolProfile
 from bot.deriv.client import DerivAPIClient
-
-_HZ_VOL_RE = re.compile(r"^1HZ(\d+)V$", re.IGNORECASE)
-_STD_VOL_RE = re.compile(r"^R_(\d+)$", re.IGNORECASE)
-_BOOM_RE = re.compile(r"^BOOM(\d+)N?$", re.IGNORECASE)
-_CRASH_RE = re.compile(r"^CRASH(\d+)N?$", re.IGNORECASE)
-_JUMP_RE = re.compile(r"^JD(\d+)$", re.IGNORECASE)
-_RANGE_RE = re.compile(r"^RB(\d+)$", re.IGNORECASE)
-_BASKET_RE = re.compile(r"^WLD([A-Z]{3})$", re.IGNORECASE)
-_FRX_RE = re.compile(r"^FRX([A-Z]{3})([A-Z]{3})$", re.IGNORECASE)
-_CRYPTO_RE = re.compile(r"^CRY([A-Z]{2,6})USD$", re.IGNORECASE)
-
-_CANONICAL_SYMBOL_NAMES: dict[str, str] = {
-    "OTC_DJI": "Wall Street 30",
-    "OTC_NDX": "US Tech 100",
-    "OTC_SPC": "US 500",
-    "OTC_AS51": "Australia 200",
-    "OTC_HSI": "Hong Kong 50",
-    "OTC_N225": "Japan 225",
-    "OTC_AEX": "Netherlands 25",
-    "OTC_FCHI": "France 40",
-    "OTC_FTSE": "UK 100",
-    "OTC_GDAXI": "Germany 40",
-    "OTC_SSMI": "Swiss 20",
-    "OTC_SX5E": "Euro 50",
-    "RDBEAR": "Bear Market Index",
-    "RDBULL": "Bull Market Index",
-    "STPRNG": "Step Index 100",
-    "STPRNG2": "Step Index 200",
-    "STPRNG3": "Step Index 300",
-    "STPRNG4": "Step Index 400",
-    "STPRNG5": "Step Index 500",
-    "FRXXAUUSD": "Gold/USD",
-    "FRXXAGUSD": "Silver/USD",
-    "FRXXPDUSD": "Palladium/USD",
-    "FRXXPTUSD": "Platinum/USD",
-    "WLDXAU": "Gold Basket",
-}
-
-
-def normalize_symbol_description(symbol: str, raw_name: str = "") -> str:
-    """Return a clean, unambiguous Deriv instrument name across all asset classes."""
-    sym = (symbol or "").strip().upper()
-    if sym in _CANONICAL_SYMBOL_NAMES:
-        return _CANONICAL_SYMBOL_NAMES[sym]
-    if m := _HZ_VOL_RE.match(sym):
-        return f"Volatility {m.group(1)} (1s) Index"
-    if m := _STD_VOL_RE.match(sym):
-        return f"Volatility {m.group(1)} Index"
-    if m := _BOOM_RE.match(sym):
-        return f"Boom {m.group(1)} Index"
-    if m := _CRASH_RE.match(sym):
-        return f"Crash {m.group(1)} Index"
-    if m := _JUMP_RE.match(sym):
-        return f"Jump {m.group(1)} Index"
-    if m := _RANGE_RE.match(sym):
-        return f"Range Break {m.group(1)} Index"
-    if m := _BASKET_RE.match(sym):
-        return f"{m.group(1).upper()} Basket"
-    if m := _FRX_RE.match(sym):
-        return f"{m.group(1).upper()}/{m.group(2).upper()}"
-    if m := _CRYPTO_RE.match(sym):
-        return f"{m.group(1).upper()}/USD"
-    cleaned = " ".join((raw_name or "").split()).strip()
-    return cleaned or symbol
+from bot.notifications.formatter import normalize_symbol_description
 
 
 @dataclass(frozen=True)
@@ -81,14 +17,9 @@ class SubmarketRouting:
     channel_key: str
     reddit_flair: str
     primary_timeframe: int
-    higher_timeframe: int | None
-    lower_timeframe: int | None
-    atr_stop_multiple: float
-    trailing_factor: float
     multiplier: float
     spread_bps: float
     slippage_bps: float
-    scalp_take_profit_r: float = 1.50
 
 
 SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
@@ -98,14 +29,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="volatility-indices",
         reddit_flair="📈 #volatility-indices",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.75,
-        trailing_factor=1.15,
         multiplier=40.0,
-        spread_bps=3.0,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.45,
+        spread_bps=0.80,
+        slippage_bps=0.25,
     ),
     "crash_index": SubmarketRouting(
         group_name="Crash & Boom",
@@ -113,14 +39,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="crash-boom",
         reddit_flair="💥 #crash-boom",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=2.25,
-        trailing_factor=1.35,
         multiplier=25.0,
-        spread_bps=4.0,
-        slippage_bps=2.0,
-        scalp_take_profit_r=1.65,
+        spread_bps=0.25,
+        slippage_bps=0.10,
     ),
     "step_index": SubmarketRouting(
         group_name="Step Indices",
@@ -128,14 +49,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="step-indices",
         reddit_flair="🪜 #step-indices",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.85,
-        trailing_factor=1.15,
         multiplier=50.0,
-        spread_bps=2.5,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.35,
+        spread_bps=0.35,
+        slippage_bps=0.10,
     ),
     "jump_index": SubmarketRouting(
         group_name="Jump Indices",
@@ -143,14 +59,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="jump-indices",
         reddit_flair="🦘 #jump-indices",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.85,
-        trailing_factor=1.25,
         multiplier=20.0,
-        spread_bps=4.5,
-        slippage_bps=2.5,
-        scalp_take_profit_r=1.45,
+        spread_bps=1.00,
+        slippage_bps=0.35,
     ),
     "range_index": SubmarketRouting(
         group_name="Range Break",
@@ -158,14 +69,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="range-break",
         reddit_flair="📦 #range-break",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.60,
-        trailing_factor=1.15,
         multiplier=30.0,
-        spread_bps=3.5,
-        slippage_bps=2.0,
-        scalp_take_profit_r=1.35,
+        spread_bps=0.30,
+        slippage_bps=0.10,
     ),
     "range_break": SubmarketRouting(
         group_name="Range Break",
@@ -173,14 +79,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="range-break",
         reddit_flair="📦 #range-break",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.60,
-        trailing_factor=1.15,
         multiplier=30.0,
-        spread_bps=3.5,
-        slippage_bps=2.0,
-        scalp_take_profit_r=1.35,
+        spread_bps=0.30,
+        slippage_bps=0.10,
     ),
     "random_daily": SubmarketRouting(
         group_name="Daily Reset",
@@ -188,14 +89,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="daily-reset",
         reddit_flair="🔄 #daily-reset",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.40,
-        trailing_factor=1.10,
         multiplier=40.0,
-        spread_bps=3.0,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.95,
+        spread_bps=1.50,
+        slippage_bps=0.40,
     ),
     "forex_basket": SubmarketRouting(
         group_name="FX Baskets",
@@ -203,14 +99,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="fx-baskets",
         reddit_flair="🧺 #fx-baskets",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=2.20,
-        trailing_factor=1.25,
         multiplier=50.0,
-        spread_bps=2.0,
-        slippage_bps=1.0,
-        scalp_take_profit_r=1.40,
+        spread_bps=0.16,
+        slippage_bps=0.04,
     ),
     "commodity_basket": SubmarketRouting(
         group_name="Metals & Commodities",
@@ -218,14 +109,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="metals",
         reddit_flair="🥇 #metals",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.90,
-        trailing_factor=1.25,
         multiplier=50.0,
-        spread_bps=3.0,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.50,
+        spread_bps=0.80,
+        slippage_bps=0.25,
     ),
     "metals": SubmarketRouting(
         group_name="Metals & Commodities",
@@ -233,14 +119,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="metals",
         reddit_flair="🥇 #metals",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.90,
-        trailing_factor=1.25,
         multiplier=50.0,
-        spread_bps=3.0,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.50,
+        spread_bps=1.20,
+        slippage_bps=0.35,
     ),
     "energy": SubmarketRouting(
         group_name="Metals & Commodities",
@@ -248,14 +129,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="metals",
         reddit_flair="🥇 #metals",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.90,
-        trailing_factor=1.25,
         multiplier=50.0,
-        spread_bps=3.0,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.50,
+        spread_bps=1.20,
+        slippage_bps=0.35,
     ),
     "major_pairs": SubmarketRouting(
         group_name="Forex Majors",
@@ -263,14 +139,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="forex-majors",
         reddit_flair="💱 #forex-majors",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.90,
-        trailing_factor=1.20,
         multiplier=100.0,
-        spread_bps=1.5,
-        slippage_bps=1.0,
-        scalp_take_profit_r=1.50,
+        spread_bps=0.20,
+        slippage_bps=0.05,
     ),
     "minor_pairs": SubmarketRouting(
         group_name="Forex Minors",
@@ -278,14 +149,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="forex-minors",
         reddit_flair="🌐 #forex-minors",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=2.05,
-        trailing_factor=1.25,
         multiplier=100.0,
-        spread_bps=2.5,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.45,
+        spread_bps=0.28,
+        slippage_bps=0.08,
     ),
     "non_stable_coin": SubmarketRouting(
         group_name="Crypto",
@@ -293,14 +159,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="crypto-signals",
         reddit_flair="₿ #crypto-signals",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.90,
-        trailing_factor=1.25,
         multiplier=25.0,
-        spread_bps=5.0,
-        slippage_bps=2.5,
-        scalp_take_profit_r=1.40,
+        spread_bps=0.80,
+        slippage_bps=0.25,
     ),
     "americas_OTC": SubmarketRouting(
         group_name="Stock Indices",
@@ -308,14 +169,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="stock-indices",
         reddit_flair="📊 #stock-indices",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.85,
-        trailing_factor=1.25,
         multiplier=50.0,
-        spread_bps=3.0,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.60,
+        spread_bps=0.65,
+        slippage_bps=0.20,
     ),
     "asia_oceania_OTC": SubmarketRouting(
         group_name="Stock Indices",
@@ -323,14 +179,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="stock-indices",
         reddit_flair="📊 #stock-indices",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.85,
-        trailing_factor=1.25,
         multiplier=50.0,
-        spread_bps=3.0,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.60,
+        spread_bps=0.75,
+        slippage_bps=0.20,
     ),
     "europe_OTC": SubmarketRouting(
         group_name="Stock Indices",
@@ -338,14 +189,9 @@ SUBMARKET_ROUTING: dict[str, SubmarketRouting] = {
         channel_key="stock-indices",
         reddit_flair="📊 #stock-indices",
         primary_timeframe=300,
-        higher_timeframe=None,
-        lower_timeframe=None,
-        atr_stop_multiple=1.85,
-        trailing_factor=1.25,
         multiplier=50.0,
-        spread_bps=3.0,
-        slippage_bps=1.5,
-        scalp_take_profit_r=1.60,
+        spread_bps=0.55,
+        slippage_bps=0.15,
     ),
 }
 
@@ -363,14 +209,9 @@ _DEFAULT_ROUTING = SubmarketRouting(
     channel_key="trading",
     reddit_flair="🌐 #trading · Pulse & EOD",
     primary_timeframe=300,
-    higher_timeframe=None,
-    lower_timeframe=None,
-    atr_stop_multiple=1.85,
-    trailing_factor=1.20,
     multiplier=50.0,
-    spread_bps=3.0,
-    slippage_bps=1.5,
-    scalp_take_profit_r=1.50,
+    spread_bps=2.0,
+    slippage_bps=0.5,
 )
 
 SLACK_TO_CHANNEL_KEY: dict[str, str] = {
@@ -409,7 +250,7 @@ def parse_active_symbols(
     raw_symbols: list[dict[str, Any]],
     overrides: dict[str, SymbolProfile] | None = None,
 ) -> dict[str, SymbolProfile]:
-    """Convert Deriv active_symbols response into routed SymbolProfiles."""
+    """Convert Deriv active_symbols response into routed SymbolProfiles (all active enabled)."""
     result: dict[str, SymbolProfile] = {}
     override_map = overrides or {}
 
@@ -427,6 +268,8 @@ def parse_active_symbols(
             str(item.get("underlying_symbol_name") or item.get("display_name") or symbol),
         )
         is_open = int(item.get("exchange_is_open", 1)) == 1
+        raw_pip = item.get("pip_size") or item.get("pip")
+        pip_size = float(raw_pip) if (raw_pip is not None and float(raw_pip) > 0.0) else None
         route = routing_for(market, submarket)
 
         if symbol in override_map:
@@ -439,6 +282,8 @@ def parse_active_symbols(
                     "market": market,
                     "submarket": submarket,
                     "exchange_is_open": is_open,
+                    "primary_timeframe": 300,
+                    "tick_size": base.tick_size or pip_size,
                     "slack_channel": base.slack_channel or route.slack_channel,
                     "gchat_channel_key": base.gchat_channel_key or route.channel_key,
                     "reddit_flair": base.reddit_flair or route.reddit_flair,
@@ -452,19 +297,14 @@ def parse_active_symbols(
                 market=market,
                 submarket=submarket,
                 exchange_is_open=is_open,
+                tick_size=pip_size,
                 slack_channel=route.slack_channel,
                 gchat_channel_key=route.channel_key,
                 reddit_flair=route.reddit_flair,
-                primary_timeframe=route.primary_timeframe,
-                higher_timeframe=route.higher_timeframe,
-                lower_timeframe=route.lower_timeframe,
+                primary_timeframe=300,
                 multiplier=route.multiplier,
-                atr_stop_multiple=route.atr_stop_multiple,
-                scalp_take_profit_r=route.scalp_take_profit_r,
-                trailing_factor=route.trailing_factor,
-                min_confidence=0.58,
-                cooldown_bars=0,
-                max_exposure=1,
+                atr_stop_multiple=1.50,
+                scalp_take_profit_r=1.50,
                 spread_bps=route.spread_bps,
                 slippage_bps=route.slippage_bps,
             )
@@ -475,7 +315,10 @@ async def discover_active_symbols(
     client: DerivAPIClient,
     overrides: dict[str, SymbolProfile] | None = None,
 ) -> dict[str, SymbolProfile]:
-    """Fetch all active symbols from Deriv v1 WebSocket (no product_type field)."""
-    resp = await client.request({"active_symbols": "brief"})
+    """Fetch all active symbols (including broker-exact pip_size) from Deriv v1 WebSocket."""
+    try:
+        resp = await client.request({"active_symbols": "full"})
+    except Exception:
+        resp = await client.request({"active_symbols": "brief"})
     raw = resp.get("active_symbols", [])
     return parse_active_symbols(raw, overrides=overrides)
