@@ -402,7 +402,13 @@ def load_settings(
         bridge=BridgeSettings(
             enabled=_bool("BRIDGE_ENABLED", True),
             host=os.getenv("BRIDGE_HOST", os.getenv("API_HOST", "0.0.0.0")).strip(),
-            port=int(os.getenv("BRIDGE_PORT", os.getenv("API_PORT", "8080"))),
+            port=int(
+                os.getenv("BRIDGE_PORT")
+                or os.getenv("SERVER_PORT")
+                or os.getenv("PORT")
+                or os.getenv("API_PORT")
+                or "8080"
+            ),
             api_bridge_token=os.getenv("API_BRIDGE_TOKEN", "").strip(),
             rate_limit_rpm=int(os.getenv("RATE_LIMIT_RPM", "180")),
         ),
