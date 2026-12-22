@@ -1,0 +1,47 @@
+services:
+  robot:
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.backend
+    container_name: pirate-amts-robot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      BRIDGE_HOST: 0.0.0.0
+      BRIDGE_PORT: 8080
+      SQLITE_DB_PATH: /app/data/amts_v6_multi_trades.db
+      BACKUP_DIR: /app/data/backups
+      REDDIT_OUTBOX_DIR: /app/outbox/reddit
+      ENABLE_INTERACTIVE_CLI: "false"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./outbox:/app/outbox
+      - ./secrets:/app/secrets:ro
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Optional multi-instance database profile: docker compose --profile postgres up
+  postgres:
+    image: postgres:16-alpine
+    container_name: pirate-amts-postgres
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pirate_amts
+      POSTGRES_USER: pirate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./backend/storage/postgres_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    ports:
+      - "5432:5432"
+
+volumes:
+  pg_data:

@@ -1,16 +1,15 @@
-"""Event-driven Slack, Google Chat & Reddit notifications with alert priority filtering."""
+"""Compatibility shim forwarding legacy `bot.notifications` imports to `backend.notifications`."""
 
-from bot.notifications.gchat import GoogleChatDeliveryResult, GoogleChatNotifier
-from bot.notifications.reddit import RedditDeliveryResult, RedditPublisher
-from bot.notifications.router import NotificationRouter
-from bot.notifications.slack import SlackDeliveryResult, SlackNotifier
+from backend.notifications.discord_adapter import DiscordAdapter
+from backend.notifications.gchat_adapter import GoogleChatAdapter
+from backend.notifications.reddit_adapter import RedditAdapter
+from backend.notifications.router import NotificationRouter
+from backend.notifications.slack_adapter import SlackAdapter
 
 __all__ = [
-    "GoogleChatDeliveryResult",
-    "GoogleChatNotifier",
+    "DiscordAdapter",
+    "GoogleChatAdapter",
     "NotificationRouter",
-    "RedditDeliveryResult",
-    "RedditPublisher",
-    "SlackDeliveryResult",
-    "SlackNotifier",
+    "RedditAdapter",
+    "SlackAdapter",
 ]

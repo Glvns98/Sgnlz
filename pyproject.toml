@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vice5-trading-bot"
-version = "1.0.0"
-description = "VICE-5 (Volatility-Imbalance Compression Expansion) 5m Trend-Inception Brain & Multi-Surface Notification Bot"
+name = "pirate-amts-v6"
+version = "6.0.0"
+description = "Pirate AMTS v6 — Full-Stack Multi-Market Intelligence & Trading Signal Platform"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -16,10 +16,13 @@ dependencies = [
     "websockets>=12.0",
     "google-auth>=2.29",
     "tzdata>=2024.1",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "psutil>=5.9",
 ]
 
 [project.scripts]
-vice5-bot = "bot.app.main:cli_main"
+pirate-amts = "backend.main:cli_main"
 
 [project.optional-dependencies]
 dev = [
@@ -30,17 +33,17 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["bot*"]
+include = ["backend*", "bot*"]
 
 [tool.pytest.ini_options]
-testpaths = ["bot/tests"]
+testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
-line-length = 100
+line-length = 110
 target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "B", "UP"]
-ignore = ["E501"]
+ignore = ["E501", "B008"]

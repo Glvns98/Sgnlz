@@ -1,0 +1,26 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN addgroup --system pirate && adduser --system --ingroup pirate pirate
+
+COPY requirements.txt pyproject.toml ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY backend ./backend
+COPY bot/notifications ./bot/notifications
+COPY config ./config
+COPY scripts ./scripts
+
+RUN mkdir -p /app/data /app/data/backups /app/logs /app/outbox/reddit \
+    && chown -R pirate:pirate /app
+
+USER pirate
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
+
+CMD ["python", "-m", "backend.main", "--headless"]

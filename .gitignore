@@ -1,35 +1,41 @@
-# Secrets and environment files (NEVER commit)
+# Secrets & environment
 .env
 .env.*
 !.env.example
 secrets/
+*.pem
+*.key
 
-# Python environments and caches
-.venv/
-venv/
+# Python
 __pycache__/
 *.py[cod]
+.venv/
+venv/
+bot/Pirate/env/
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
-.mypy_cache/
-*.egg-info/
 
-# Runtime state, locks, databases, and logs
-logs/
-data/
-reports/
-outbox/
+# Node / Frontend
 node_modules/
-my-reddit-app/node_modules/
-my-reddit-app/dist/
-my-reddit-app/logs_*.txt
-.railway/
+dist/
+build/
+coverage/
+
+# Runtime artifacts & databases
 *.db
 *.db-wal
 *.db-shm
-*.log
-*.lock
-signal_state.json
-signal_settings.json
-.coverage
-*.tmp
+*.db-journal
+data/research_candles.db
+data/backups/
+bot/Pirate/
+logs/
+outbox/
+my-reddit-app/logs_*.txt
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -21,6 +21,7 @@ import {
   slackToMarkdown,
 } from '../src/server/slackRelay.js';
 import { selectFairSignalsForTick, slackSignalToDto } from '../src/server/syncService.js';
+import { signalDtoToParsedPost, tradeEventDtoToLifecycle } from '../src/server/pirateBridge.js';
 import {
   appendRedditMentions,
   buildLiveFlairText,
@@ -1845,5 +1846,84 @@ describe('Cerynaean Hind Reddit App (r/GlvnsOrg)', () => {
       expect(eodClose.isFinal).toBe(true);
       expect(eodClose.rLabel).toBe('+1.42R');
     }
+  });
+});
+
+describe('Pirate AMTS v6 Backend Bridge Adapters', () => {
+  it('converts Pirate AMTS v6 SignalDto (PB) into native Reddit post card & detail', () => {
+    const pbSignal: SignalDto = {
+      ...sampleSignal,
+      id: 'pirate-sig-1',
+      symbol: 'frxXAUUSD',
+      name: 'Gold/USD',
+      channel_name: 'metals',
+      timeframe: '5M',
+      triggers: ['PB'],
+      explain: {
+        ...sampleSignal.explain,
+        mtf_explain: 'BULLISH',
+      },
+      plan: {
+        entry: 2648.5,
+        entry_limit: 2648.5,
+        sl: 2644.75,
+        tp1: 2652.25,
+        tp2: 2654.125,
+        tp3: 2656.0,
+        risk: 3.75,
+        atr: 2.5,
+        tp_r: [1.0, 1.5, 2.0],
+      },
+    };
+    const parsed = signalDtoToParsedPost(pbSignal);
+    expect(parsed.kind).toBe('signal');
+    expect(parsed.channelId).toBe('pirate-bridge');
+    expect(parsed.title).toContain('PIRATE AMTS');
+    expect(parsed.title).toContain('PB');
+    expect(parsed.body).toContain('2,648.50');
+    expect(parsed.body).toContain('2,644.75');
+    expect(parsed.body).toContain('2,656.00');
+    expect(parsed.card.sym).toBe('frxXAUUSD');
+    expect(parsed.card.trigger).toBe('PB');
+  });
+
+  it('converts TradeEventDto into concise Reddit lifecycle comment', () => {
+    const ev: TradeEventDto = {
+      event_id: 'ev-1',
+      signal_id: 'pirate-sig-1',
+      timestamp: 1700003600,
+      channel_name: 'metals',
+      symbol: 'frxXAUUSD',
+      name: 'Gold/USD',
+      direction: 'LONG',
+      kind: 'BREAKEVEN',
+      r_total: 1.0,
+      price: 2652.25,
+      final: false,
+      old_sl: 2644.75,
+      new_sl: 2648.5,
+      old_tp: null,
+      new_tp: null,
+      reason: 'Stop moved to breakeven.',
+      entry: 2648.5,
+      active_sl: 2648.5,
+      tp1: 2652.25,
+      tp2: 2654.125,
+      tp3: 2656.0,
+      stage: 1,
+      bars: 5,
+      horizon: 96,
+      decimals: 2,
+      regime_code: 'TRENDING',
+      partial_tp1: 0,
+      partial_tp2: 50,
+      runner_fraction: 50,
+    };
+    const parsed = tradeEventDtoToLifecycle(ev);
+    expect(parsed.kind).toBe('lifecycle');
+    expect(parsed.parentTs).toBe('bridge-pirate-sig-1');
+    expect(parsed.title).toContain('RISK PROTECTED');
+    expect(parsed.rLabel).toBe('+1.00R');
+    expect(parsed.isFinal).toBe(false);
   });
 });

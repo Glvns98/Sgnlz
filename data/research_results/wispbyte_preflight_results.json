@@ -1,0 +1,522 @@
+{
+  "footprint": {
+    "upload_bundle_mb": 0.79,
+    "installed_deps_mb": 35.28,
+    "estimated_total_mb": 36.07,
+    "disk_limit_mb": 1024,
+    "headroom_mb": 987.93,
+    "within_target_400mb": true,
+    "upload_breakdown": [
+      {
+        "item": "main.py",
+        "mb": 0.001,
+        "exists": true
+      },
+      {
+        "item": "requirements.wispbyte.txt",
+        "mb": 0.0,
+        "exists": true
+      },
+      {
+        "item": "backend/ (excl. research & __pycache__)",
+        "mb": 0.481,
+        "exists": true
+      },
+      {
+        "item": "config/settings.yaml",
+        "mb": 0.001,
+        "exists": true
+      },
+      {
+        "item": "config/symbol_profiles/active.json",
+        "mb": 0.0,
+        "exists": true
+      },
+      {
+        "item": "config/symbol_profiles/baseline_v1.json",
+        "mb": 0.026,
+        "exists": true
+      },
+      {
+        "item": "config/symbol_profiles/validated_v3_gross.json",
+        "mb": 0.056,
+        "exists": true
+      },
+      {
+        "item": "bot/Pirate/amts_v6_multi_trades.db",
+        "mb": 0.227,
+        "exists": true
+      },
+      {
+        "item": "secrets/gchat-service-account.json",
+        "mb": 0.002,
+        "exists": true
+      }
+    ],
+    "top_packages_mb": [
+      [
+        "cryptography",
+        11.04
+      ],
+      [
+        "pydantic_core",
+        6.05
+      ],
+      [
+        "pydantic",
+        4.08
+      ],
+      [
+        "aiohttp",
+        3.0
+      ],
+      [
+        "google-auth",
+        1.98
+      ],
+      [
+        "pyasn1_modules",
+        1.75
+      ],
+      [
+        "cffi",
+        1.07
+      ],
+      [
+        "psutil",
+        0.81
+      ],
+      [
+        "pyasn1",
+        0.8
+      ],
+      [
+        "PyYAML",
+        0.71
+      ],
+      [
+        "idna",
+        0.61
+      ],
+      [
+        "pycparser",
+        0.57
+      ],
+      [
+        "tzdata",
+        0.56
+      ],
+      [
+        "attrs",
+        0.43
+      ],
+      [
+        "yarl",
+        0.42
+      ]
+    ]
+  },
+  "benchmark": {
+    "ws_url": "wss://api.derivws.com/trading/v1/options/ws/public",
+    "duration_sec": 30,
+    "discovered_symbols": 94,
+    "subscribed_symbols": 44,
+    "ticks_received": 558,
+    "bars_closed": 29,
+    "active_profile": "validated_v3_gross",
+    "confirmed_overrides": 20,
+    "crash900_engine_atr_mult": 2.2,
+    "wldusd_engine_ma_mode": "SuperSmoother",
+    "max_engine_candle_buffer": 300,
+    "avg_strategy_latency_ms": 0.072,
+    "peak_rss_mb": 80.07,
+    "avg_rss_mb": 71.82,
+    "ram_limit_mb": 512,
+    "ram_safe_under_350mb": true,
+    "avg_cpu_pct": 5.19,
+    "peak_cpu_pct": 23.1,
+    "cpu_limit_pct": 35,
+    "shards": [
+      {
+        "shard_id": 0,
+        "connected": true,
+        "symbols_assigned": 32,
+        "symbols_subscribed": 14,
+        "last_message_age_sec": 0.0,
+        "reconnect_count": 0,
+        "last_error": ""
+      },
+      {
+        "shard_id": 1,
+        "connected": true,
+        "symbols_assigned": 31,
+        "symbols_subscribed": 14,
+        "last_message_age_sec": 0.0,
+        "reconnect_count": 0,
+        "last_error": ""
+      },
+      {
+        "shard_id": 2,
+        "connected": true,
+        "symbols_assigned": 31,
+        "symbols_subscribed": 16,
+        "last_message_age_sec": 0.0,
+        "reconnect_count": 0,
+        "last_error": ""
+      }
+    ],
+    "uncaught_exceptions": []
+  },
+  "broadcast": {
+    "test_tag": "[TEST / PRE-DEPLOY VERIFICATION]",
+    "offline_payload_validation": [
+      {
+        "stage": "1. New Signal Alert",
+        "discord": true,
+        "slack": true,
+        "gchat": true,
+        "reddit": true
+      },
+      {
+        "stage": "2a. 2-Step Risk Reduction",
+        "discord": true,
+        "slack": true,
+        "gchat": true,
+        "reddit": true
+      },
+      {
+        "stage": "2b. Breakeven Lock",
+        "discord": true,
+        "slack": true,
+        "gchat": true,
+        "reddit": true
+      },
+      {
+        "stage": "3. Partial Profit Scaling",
+        "discord": true,
+        "slack": true,
+        "gchat": true,
+        "reddit": true
+      },
+      {
+        "stage": "4. Dynamic Trailing Stop",
+        "discord": true,
+        "slack": true,
+        "gchat": true,
+        "reddit": true
+      },
+      {
+        "stage": "5. Risk-Free Trend Stack #2",
+        "discord": true,
+        "slack": true,
+        "gchat": true,
+        "reddit": true
+      },
+      {
+        "stage": "6. Position Closed / Summary",
+        "discord": true,
+        "slack": true,
+        "gchat": true,
+        "reddit": true
+      }
+    ],
+    "reddit_oauth_configured": false,
+    "matrix": {
+      "discord": [
+        {
+          "stage": "1. New Signal Alert",
+          "ok": false,
+          "status_code": null,
+          "channel": "",
+          "error": "TimeoutError: ",
+          "note": "Offline embed valid"
+        },
+        {
+          "stage": "2a. 2-Step Risk Reduction",
+          "ok": false,
+          "status_code": null,
+          "channel": "",
+          "error": "TimeoutError (skipped after initial host timeout)",
+          "note": "Offline embed valid"
+        },
+        {
+          "stage": "2b. Breakeven Lock",
+          "ok": false,
+          "status_code": null,
+          "channel": "",
+          "error": "TimeoutError (skipped after initial host timeout)",
+          "note": "Offline embed valid"
+        },
+        {
+          "stage": "3. Partial Profit Scaling",
+          "ok": false,
+          "status_code": null,
+          "channel": "",
+          "error": "TimeoutError (skipped after initial host timeout)",
+          "note": "Offline embed valid"
+        },
+        {
+          "stage": "4. Dynamic Trailing Stop",
+          "ok": false,
+          "status_code": null,
+          "channel": "",
+          "error": "TimeoutError (skipped after initial host timeout)",
+          "note": "Offline embed valid"
+        },
+        {
+          "stage": "5. Risk-Free Trend Stack #2",
+          "ok": false,
+          "status_code": null,
+          "channel": "",
+          "error": "TimeoutError (skipped after initial host timeout)",
+          "note": "Offline embed valid"
+        },
+        {
+          "stage": "6. Position Closed / Summary",
+          "ok": false,
+          "status_code": null,
+          "channel": "",
+          "error": "TimeoutError (skipped after initial host timeout)",
+          "note": "Offline embed valid"
+        }
+      ],
+      "slack": [
+        {
+          "stage": "1. New Signal Alert",
+          "ok": true,
+          "status_code": 200,
+          "channel": "C09C9FGM8QY",
+          "message_id": "1797945017.114489",
+          "thread_id": "1797945017.114489",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "2a. 2-Step Risk Reduction",
+          "ok": true,
+          "status_code": 200,
+          "channel": "C09C9FGM8QY",
+          "message_id": "1797945024.742519",
+          "thread_id": "1797945017.114489",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "2b. Breakeven Lock",
+          "ok": true,
+          "status_code": 200,
+          "channel": "C09C9FGM8QY",
+          "message_id": "1797945026.765679",
+          "thread_id": "1797945017.114489",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "3. Partial Profit Scaling",
+          "ok": true,
+          "status_code": 200,
+          "channel": "C09C9FGM8QY",
+          "message_id": "1797945028.674689",
+          "thread_id": "1797945017.114489",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "4. Dynamic Trailing Stop",
+          "ok": true,
+          "status_code": 200,
+          "channel": "C09C9FGM8QY",
+          "message_id": "1797945030.760059",
+          "thread_id": "1797945017.114489",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "5. Risk-Free Trend Stack #2",
+          "ok": true,
+          "status_code": 200,
+          "channel": "C09C9FGM8QY",
+          "message_id": "1797945032.771599",
+          "thread_id": "1797945017.114489",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "6. Position Closed / Summary",
+          "ok": true,
+          "status_code": 200,
+          "channel": "C09C9FGM8QY",
+          "message_id": "1797945034.772069",
+          "thread_id": "1797945017.114489",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        }
+      ],
+      "gchat": [
+        {
+          "stage": "1. New Signal Alert",
+          "ok": true,
+          "status_code": 200,
+          "channel": "spaces/AAQAq8qjmNw",
+          "message_id": "spaces/AAQAq8qjmNw/messages/sBFSL7oQ-54.pH9pqw1x42o",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/sBFSL7oQ-54",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "2a. 2-Step Risk Reduction",
+          "ok": true,
+          "status_code": 200,
+          "channel": "spaces/AAQAq8qjmNw",
+          "message_id": "spaces/AAQAq8qjmNw/messages/sBFSL7oQ-54.7-IjSFk1VTw",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/sBFSL7oQ-54",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "2b. Breakeven Lock",
+          "ok": true,
+          "status_code": 200,
+          "channel": "spaces/AAQAq8qjmNw",
+          "message_id": "spaces/AAQAq8qjmNw/messages/sBFSL7oQ-54.AtZVO8NS2vg",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/sBFSL7oQ-54",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "3. Partial Profit Scaling",
+          "ok": true,
+          "status_code": 200,
+          "channel": "spaces/AAQAq8qjmNw",
+          "message_id": "spaces/AAQAq8qjmNw/messages/sBFSL7oQ-54.vizACuVRePs",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/sBFSL7oQ-54",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "4. Dynamic Trailing Stop",
+          "ok": true,
+          "status_code": 200,
+          "channel": "spaces/AAQAq8qjmNw",
+          "message_id": "spaces/AAQAq8qjmNw/messages/sBFSL7oQ-54.J-_Luzvu6vM",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/sBFSL7oQ-54",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "5. Risk-Free Trend Stack #2",
+          "ok": true,
+          "status_code": 200,
+          "channel": "spaces/AAQAq8qjmNw",
+          "message_id": "spaces/AAQAq8qjmNw/messages/sBFSL7oQ-54.ChN3fbtYjEM",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/sBFSL7oQ-54",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        },
+        {
+          "stage": "6. Position Closed / Summary",
+          "ok": true,
+          "status_code": 200,
+          "channel": "spaces/AAQAq8qjmNw",
+          "message_id": "spaces/AAQAq8qjmNw/messages/sBFSL7oQ-54.kQRRlOnupUw",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/sBFSL7oQ-54",
+          "outbox_path": "",
+          "error": "",
+          "note": ""
+        }
+      ],
+      "reddit": [
+        {
+          "stage": "1. New Signal Alert",
+          "ok": true,
+          "status_code": 200,
+          "channel": "local_outbox",
+          "message_id": "",
+          "thread_id": "",
+          "outbox_path": "outbox\\reddit\\verify-72e64eeb\\1797945006_new_signal.md",
+          "error": "",
+          "note": "local_outbox (live subreddit OAuth unconfigured)"
+        },
+        {
+          "stage": "2a. 2-Step Risk Reduction",
+          "ok": true,
+          "status_code": 200,
+          "channel": "local_outbox",
+          "message_id": "",
+          "thread_id": "",
+          "outbox_path": "outbox\\reddit\\pos1-461c4ff9\\1797945007_stop_updated.md",
+          "error": "",
+          "note": "local_outbox (live subreddit OAuth unconfigured)"
+        },
+        {
+          "stage": "2b. Breakeven Lock",
+          "ok": true,
+          "status_code": 200,
+          "channel": "local_outbox",
+          "message_id": "",
+          "thread_id": "",
+          "outbox_path": "outbox\\reddit\\pos1-461c4ff9\\1797945008_breakeven_reached.md",
+          "error": "",
+          "note": "local_outbox (live subreddit OAuth unconfigured)"
+        },
+        {
+          "stage": "3. Partial Profit Scaling",
+          "ok": true,
+          "status_code": 200,
+          "channel": "local_outbox",
+          "message_id": "",
+          "thread_id": "",
+          "outbox_path": "outbox\\reddit\\pos1-461c4ff9\\1797945009_partial_profit.md",
+          "error": "",
+          "note": "local_outbox (live subreddit OAuth unconfigured)"
+        },
+        {
+          "stage": "4. Dynamic Trailing Stop",
+          "ok": true,
+          "status_code": 200,
+          "channel": "local_outbox",
+          "message_id": "",
+          "thread_id": "",
+          "outbox_path": "outbox\\reddit\\pos1-461c4ff9\\1797945010_stop_updated.md",
+          "error": "",
+          "note": "local_outbox (live subreddit OAuth unconfigured)"
+        },
+        {
+          "stage": "5. Risk-Free Trend Stack #2",
+          "ok": true,
+          "status_code": 200,
+          "channel": "local_outbox",
+          "message_id": "",
+          "thread_id": "",
+          "outbox_path": "outbox\\reddit\\pos2-79f80279\\1797945011_position_active.md",
+          "error": "",
+          "note": "local_outbox (live subreddit OAuth unconfigured)"
+        },
+        {
+          "stage": "6. Position Closed / Summary",
+          "ok": true,
+          "status_code": 200,
+          "channel": "local_outbox",
+          "message_id": "",
+          "thread_id": "",
+          "outbox_path": "outbox\\reddit\\pos1-461c4ff9\\1797945012_position_closed.md",
+          "error": "",
+          "note": "local_outbox (live subreddit OAuth unconfigured)"
+        }
+      ]
+    }
+  }
+}

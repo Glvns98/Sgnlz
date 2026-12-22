@@ -24,6 +24,8 @@ import {
   isImportantLifecycleEvent,
   parseAlertUsernames,
 } from './formatters.js';
+import { BridgeClient } from './bridgeClient.js';
+import { signalDtoToParsedPost, tradeEventDtoToLifecycle } from './pirateBridge.js';
 import {
   type ParsedSlackLifecycle,
   type ParsedSlackPulse,
@@ -60,6 +62,17 @@ export function gradeMeetsMin(grade: string, minGrade: string): boolean {
 export async function getSlackRelay(): Promise<SlackRelayClient> {
   const token = (await settings.get<string>('slackBotToken')) || '';
   return new SlackRelayClient(token);
+}
+
+export async function getPirateBridgeClient(): Promise<BridgeClient | null> {
+  const [baseUrl, token] = await Promise.all([
+    settings.get<string>('apiBridgeUrl'),
+    settings.get<string>('apiBridgeToken'),
+  ]);
+  const url = (baseUrl ?? '').trim();
+  const tok = (token ?? '').trim();
+  if (!url || !tok) return null;
+  return new BridgeClient({ baseUrl: url, token: tok });
 }
 
 async function getSlackChannelMap(relay: SlackRelayClient): Promise<Record<string, string>> {
@@ -1286,17 +1299,36 @@ export async function syncSignalsAndLifecycle(subredditName: string): Promise<{
       ? rawEnabled
       : MARKET_CHANNELS.filter((c) => c.id !== 'trading').map((c) => c.id);
 
-  const relay = await getSlackRelay();
-  const flairMap = await getFlairMap(subredditName);
+  const bridge = await getPirateBridgeClient();
   const activeTracked = await loadActiveTrackedPosts();
   const deadlineMs = Date.now() + 22_000;
-  const { signals, lifecycles } = await collectRecentSlackItems(
-    relay,
-    enabledChannels,
-    35,
-    activeTracked,
-    { onlyTrackedThreads: true }
-  );
+  let signals: ParsedSlackSignal[] = [];
+  let lifecycles: ParsedSlackLifecycle[] = [];
+
+  if (bridge) {
+    try {
+      const feed = await bridge.getFeed({ limit: 50 });
+      signals = feed.signals.map(signalDtoToParsedPost);
+      lifecycles = feed.events.map(tradeEventDtoToLifecycle);
+    } catch (err) {
+      console.warn('Pirate backend bridge unavailable; falling back to Slack relay:', err);
+      const relay = await getSlackRelay();
+      const fallback = await collectRecentSlackItems(relay, enabledChannels, 35, activeTracked, {
+        onlyTrackedThreads: true,
+      });
+      signals = fallback.signals;
+      lifecycles = fallback.lifecycles;
+    }
+  } else {
+    const relay = await getSlackRelay();
+    const fallback = await collectRecentSlackItems(relay, enabledChannels, 35, activeTracked, {
+      onlyTrackedThreads: true,
+    });
+    signals = fallback.signals;
+    lifecycles = fallback.lifecycles;
+  }
+
+  const flairMap = await getFlairMap(subredditName);
 
   // Cache latest parsed signals for fast Command Center & !calc / !scan lookups
   if (signals.length > 0) {
@@ -1440,6 +1472,14 @@ export async function syncPulsesAndEod(subredditName: string): Promise<{ postedP
 }
 
 export async function getLiveOverviewFromSlack(): Promise<BridgeOverviewDto> {
+  const bridge = await getPirateBridgeClient();
+  if (bridge) {
+    try {
+      return await bridge.getOverview();
+    } catch (err) {
+      console.warn('Pirate backend /api/overview unavailable; falling back to Slack relay:', err);
+    }
+  }
   const relay = await getSlackRelay();
   const allNames = MARKET_CHANNELS.map((c) => c.id);
   const { signals, lifecycles, pulses } = await collectRecentSlackItems(relay, allNames, 6);
@@ -1567,6 +1607,14 @@ export async function getLiveOverviewFromSlack(): Promise<BridgeOverviewDto> {
 }
 
 export async function getLiveChannelFromSlack(channelId: string): Promise<ChannelViewDto> {
+  const bridge = await getPirateBridgeClient();
+  if (bridge) {
+    try {
+      return await bridge.getChannel(channelId);
+    } catch (err) {
+      console.warn(`Pirate backend /api/channel/${channelId} unavailable; falling back to Slack relay:`, err);
+    }
+  }
   const relay = await getSlackRelay();
   const clean = channelId.trim().toLowerCase() || 'trading';
   const targets = clean === 'trading' ? MARKET_CHANNELS.map((c) => c.id) : [clean];
@@ -1618,6 +1666,14 @@ export async function getLiveChannelFromSlack(channelId: string): Promise<Channe
 }
 
 export async function scanSymbolFromSlack(token: string): Promise<ScanResultDto | null> {
+  const bridge = await getPirateBridgeClient();
+  if (bridge) {
+    try {
+      return await bridge.scan(token);
+    } catch (err) {
+      console.warn(`Pirate backend /api/scan unavailable for ${token}; falling back to Slack relay:`, err);
+    }
+  }
   const relay = await getSlackRelay();
   const q = token.trim().toLowerCase();
   const { signals } = await collectRecentSlackItems(
