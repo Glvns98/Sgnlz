@@ -24,8 +24,10 @@ _DESIRED_CHANNELS: tuple[tuple[str, str], ...] = (
     ("jump-indices", "🦘・jump-indices"),
     ("step-indices", "🪜・step-indices"),
     ("range-break", "📦・range-break"),
+    ("daily-reset", "🔄・daily-reset"),
     ("forex-majors", "💱・forex-majors"),
     ("forex-minors", "🌐・forex-minors"),
+    ("fx-baskets", "🧺・fx-baskets"),
     ("crypto-signals", "🪙・crypto-signals"),
     ("stock-indices", "📈・stock-indices"),
     ("commodities", "🛢・commodities"),
@@ -51,7 +53,10 @@ class DiscordAdapter:
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+            self._session = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=15),
+                trust_env=True,
+            )
         return self._session
 
     async def close(self) -> None:
@@ -65,6 +70,7 @@ class DiscordAdapter:
         headers = {
             "Authorization": f"Bot {self.cfg.discord_bot_token}",
             "Content-Type": "application/json",
+            "User-Agent": "DiscordBot (Pirate-AMTS-v6, 6.0)",
         }
         async with session.request(method, f"{self.api_base}{path}", json=payload, headers=headers) as resp:
             text = await resp.text()
@@ -200,6 +206,8 @@ class DiscordAdapter:
 
             channel_id = self.channel_ids.get(event.channel_slug) or self.default_channel_id
             if not channel_id:
+                if self.cfg.discord_webhook:
+                    return await self._deliver_webhook(payload, existing_thread)
                 return DeliveryResult(ok=False, provider=self.name, error="missing_discord_channel")
 
             status, data, retry_after = await self._api_req(
@@ -224,6 +232,9 @@ class DiscordAdapter:
                     message_id=msg_id,
                     thread_id=thread_id,
                 )
+            if status in (401, 403) and self.cfg.discord_webhook:
+                logger.warning("Discord Bot API returned %s; falling back to configured webhook", status)
+                return await self._deliver_webhook(payload, existing_thread)
             return DeliveryResult(
                 ok=False,
                 provider=self.name,
@@ -233,7 +244,15 @@ class DiscordAdapter:
                 error=f"discord_http_{status}",
             )
 
-        # Webhook delivery fallback
+        return await self._deliver_webhook(payload, existing_thread)
+
+    async def _deliver_webhook(
+        self,
+        payload: dict[str, Any],
+        existing_thread: str | None,
+    ) -> DeliveryResult:
+        if not self.cfg.discord_webhook:
+            return DeliveryResult(ok=False, provider=self.name, error="discord_unconfigured")
         session = await self._get_session()
         url = f"{self.cfg.discord_webhook}?wait=true"
         if existing_thread:
@@ -246,6 +265,7 @@ class DiscordAdapter:
                     ok=True,
                     provider=self.name,
                     status_code=resp.status,
+                    channel="webhook",
                     message_id=str(data.get("id", "")) if isinstance(data, dict) else None,
                     thread_id=str(existing_thread) if existing_thread else None,
                 )

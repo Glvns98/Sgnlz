@@ -70,13 +70,16 @@ def test_native_formatters_and_sanitization() -> None:
     assert "BUY" in embed["title"]
     assert "ENTRY" in embed["description"] and "TARGET" in embed["description"] and "STOP" in embed["description"]
     field_names = [f["name"] for f in embed["fields"]]
-    assert {"R:R Ratio", "HTF Anchor", "Regime"} <= set(field_names)
+    assert {"R:R", "HTF Anchor", "Regime"} <= set(field_names)
+    assert "**Action:**" in embed["description"]
 
-    # Slack Block Kit (single-asterisk mrkdwn ONLY, never **bold**)
+    # Slack Block Kit (single-asterisk mrkdwn ONLY, native rich_text_quote ladder + 🏷️ symbol)
     s_text, s_blocks, s_color = format_slack_payload(evt)
     assert "FRXXAUUSD" in s_text
     assert s_blocks[0]["type"] == "header"
-    assert s_color == "#059669"
+    assert "🏷️ FRXXAUUSD" in s_blocks[1]["elements"][0]["text"]
+    assert any(b.get("type") == "rich_text" for b in s_blocks)
+    assert s_color == "#10B981"
     for blk in s_blocks:
         if blk.get("type") == "section" and "text" in blk:
             assert "**" not in blk["text"]["text"]
@@ -434,9 +437,66 @@ def test_profit_scaling_lifecycle_cards_and_sanitization() -> None:
 
     _, d_sig = format_discord_payload(events[0])
     assert "validated_v3_gross" in str(d_sig)
-    assert "RISK CUT" in format_discord_payload(events[1])[1]["embeds"][0]["title"]
+    assert "STOP TIGHTENED" in format_discord_payload(events[1])[1]["embeds"][0]["title"]
     assert "unlocked" in format_discord_payload(events[2])[1]["embeds"][0]["description"].lower()
     assert "Step Trail" in str(format_discord_payload(events[4])[1]["embeds"][0])
     assert "STACK #2/2" in format_discord_payload(events[5])[1]["embeds"][0]["title"]
     assert "Trail Stop Hit" in str(format_discord_payload(events[6])[1]["embeds"][0])
+    # Verify Slack emits rich_text_quote + 🏷️ CRASH1000 so my-reddit-app parses it natively
+    _, s_sig_blocks, _ = format_slack_payload(events[0])
+    assert s_sig_blocks[0]["type"] == "header"
+    assert "(CRASH1000)" in s_sig_blocks[0]["text"]["text"]
+    assert "🏷️ CRASH1000" in s_sig_blocks[1]["elements"][0]["text"]
+    assert any(b.get("type") == "rich_text" for b in s_sig_blocks)
+
+
+async def test_slack_routes_to_discovered_market_channel(start_app) -> None:
+    posted_channels: list[str] = []
+
+    async def list_channels(req: web.Request) -> web.Response:
+        return web.json_response({
+            "ok": True,
+            "channels": [
+                {"id": "C_TRADING", "name": "trading"},
+                {"id": "C_CRASH", "name": "crash-boom"},
+                {"id": "C_METALS", "name": "metals-commodities"},
+            ],
+        })
+
+    async def post_msg(req: web.Request) -> web.Response:
+        body = await req.json()
+        posted_channels.append(body["channel"])
+        return web.json_response({"ok": True, "channel": body["channel"], "ts": "111.222"})
+
+    app = web.Application()
+    app.router.add_get("/conversations.list", list_channels)
+    app.router.add_post("/chat.postMessage", post_msg)
+    server = await start_app(app)
+
+    cfg = NotificationSettings(slack_enabled=True, slack_bot_token="fake_tok", slack_channel="C_TRADING")
+    ad = SlackAdapter(cfg, api_base=server.http_url)
+    try:
+        cb_evt = NotificationEvent(
+            event_id="cb1", event_type=NotificationEventType.NEW_SIGNAL,
+            priority=AlertPriority.HIGH, dedupe_key="d:cb1", symbol="CRASH1000",
+            market_category="crash_boom", channel_slug="crash-boom", signal_id="s-cb1",
+            payload={"symbol": "CRASH1000", "direction": "BUY", "entry": 6000.0, "stop": 5985.0, "target": 6060.0, "decimals": 2},
+        )
+        res_cb = await ad.deliver(cb_evt)
+        assert res_cb.ok and res_cb.channel == "C_CRASH"
+
+        metals_evt = _sample_signal_event("d:m1")
+        res_m = await ad.deliver(metals_evt)
+        assert res_m.ok and res_m.channel == "C_METALS"
+
+        recap_evt = NotificationEvent(
+            event_id="rc1", event_type=NotificationEventType.DAILY_RECAP,
+            priority=AlertPriority.HIGH, dedupe_key="d:rc1", channel_slug="live-feed",
+            payload={"net_r": 4.2, "win_rate": 60.0, "signals_count": 10, "closed_count": 8},
+        )
+        res_rc = await ad.deliver(recap_evt)
+        assert res_rc.ok and res_rc.channel == "C_TRADING"
+        assert posted_channels == ["C_CRASH", "C_METALS", "C_TRADING"]
+    finally:
+        await ad.close()
 

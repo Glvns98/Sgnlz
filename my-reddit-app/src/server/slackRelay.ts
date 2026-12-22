@@ -1105,7 +1105,7 @@ function parsePythonScalpSignal(
         if (el.type !== 'rich_text_quote') continue;
         const qText = richElementsToPlain(el.elements);
         for (const ln of qText.split(/\r?\n/)) {
-          const m = ln.match(/^\s*(?:[🎯📍🛑]\s*)?(ENTRY|STOP|TP1|TP2|TP3|TARGET)\b[^\d-]*([-+]?\d[\d,]*(?:\.\d+)?)/i);
+          const m = ln.match(/^\s*(?:(?:🎯|📍|🛑|↳|◆|•)\s*)?(ENTRY|STOP|TP1|TP2|TP3|TARGET)\b[^\d-]*([-+]?\d[\d,]*(?:\.\d+)?)/iu);
           if (m) {
             const key = m[1].toUpperCase();
             const val = parseNumberToken(m[2]);

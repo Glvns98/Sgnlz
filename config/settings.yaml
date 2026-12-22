@@ -46,4 +46,4 @@ notifications:
   reddit_username: ${REDDIT_USERNAME}
   reddit_password: ${REDDIT_PASSWORD}
   reddit_outbox_dir: outbox/reddit
-  min_reddit_priority: HIGH
+  min_reddit_priority: NORMAL

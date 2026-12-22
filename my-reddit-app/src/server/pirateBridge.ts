@@ -66,20 +66,20 @@ export function signalDtoToParsedPost(sig: SignalDto): ParsedSlackSignal {
     closed: false,
   };
 
-  const title = `PIRATE AMTS | ${dot} ${sig.symbol} · ${sig.direction} / ${trig} / ${card.tf}`;
+  const title = `${dot} ${sig.direction} · ${sig.name} (${sig.symbol}) · ${card.tf} | ${trig}`.slice(0, 295);
   const body = [
-    `### 🏴‍☠️ PIRATE AMTS | NEW SIGNAL`,
-    `**${dot} ${sig.symbol} · ${sig.name}**`,
-    `**${sig.direction} / ${trig} / ${card.tf}**`,
+    `### ${dot} ${sig.direction} — ${sig.name} (\`${sig.symbol}\`)`,
+    `*PIRATE AMTS v6 · SIGNAL CONFIRMED* · **${trig}** · \`${card.tf}\` · **R:R \`1:${(Math.abs(tp3 - entry) / risk).toFixed(1)}\`**`,
     '',
-    `> **ENTRY:** \`${fmt(entry)}\`  `,
-    `> **STOP:** \`${fmt(sl)}\`  `,
-    `> **TARGET:** \`${fmt(tp3)}\`  `,
-    `> **R:R:** \`1:${(Math.abs(tp3 - entry) / risk).toFixed(1)}\`  `,
-    `> **HTF:** \`${sig.explain?.mtf_explain || 'CONFIRMED'}\`  `,
-    `> **REGIME:** \`${card.regime}\``,
+    `> **Trade Plan**  `,
+    `> 🎯 **TARGET** · \`${fmt(tp3)}\` · \`+${(Math.abs(tp3 - entry) / risk).toFixed(1)}R\`  `,
+    `> 📍 **ENTRY** · \`${fmt(entry)}\` · \`0.0R\`  `,
+    `> 🛑 **STOP** · \`${fmt(sl)}\` · \`-1.0R\``,
     '',
-    `*Confirmed · ${timeUtc} · Reply \`!follow\` for lifecycle updates.*`,
+    `> **Action:** Execute ${sig.direction} ${trig} @ \`${fmt(entry)}\` · HTF \`${sig.explain?.mtf_explain || 'CONFIRMED'}\` · Regime \`${card.regime}\``,
+    '',
+    `**Stage:** **Signal ◉** ─ Entry ○ ─ BE ○ ─ Partial ○ ─ Trail ○ ─ Close ○  `,
+    `^(Confirmed ${timeUtc} · Reply \`!follow\` for live scaling alerts)`,
   ].join('\n');
 
   const detail: SignalCardDetail = {
@@ -146,20 +146,30 @@ export function tradeEventDtoToLifecycle(ev: TradeEventDto): ParsedSlackLifecycl
   const rLabel = `${ev.r_total >= 0 ? '+' : ''}${ev.r_total.toFixed(2)}R`;
   const kind = ev.kind.toUpperCase();
   const titleMap: Record<string, string> = {
-    BREAKEVEN: `🛡️ RISK PROTECTED · ${ev.symbol} (${rLabel})`,
-    PARTIAL: `💰 PARTIAL PROFIT · ${ev.symbol} (${rLabel})`,
-    RUNNER: `🚀 RUNNER ACTIVE · ${ev.symbol} (${rLabel})`,
-    CLOSED: `🏁 TRADE CLOSED · ${ev.symbol} (${rLabel})`,
-    INVALIDATED: `⚠️ SIGNAL INVALIDATED · ${ev.symbol}`,
+    STOP_UPDATED: ev.r_total < 0 ? `🛡️ STOP TIGHTENED · ${ev.symbol} (${rLabel})` : `📐 TRAILING STOP MOVED · ${ev.symbol} (${rLabel})`,
+    BREAKEVEN: `🛡️ BREAKEVEN SECURED · ${ev.symbol} (${rLabel})`,
+    PARTIAL: `💰 PARTIAL TAKEN · ${ev.symbol} (${rLabel})`,
+    RUNNER: `⚡ PROFIT LOCKED · RUNNER · ${ev.symbol} (${rLabel})`,
+    OPENED: `⚡ PROFIT LOCKED · STACK · ${ev.symbol} (${rLabel})`,
+    CLOSED: ev.r_total > 0.01 ? `🏁 WIN · ${ev.symbol} (${rLabel})` : Math.abs(ev.r_total) <= 0.01 ? `⚖️ SCRATCH · ${ev.symbol} (${rLabel})` : `🛑 LOSS CAPPED · ${ev.symbol} (${rLabel})`,
+    INVALIDATED: `⊘ SIGNAL INVALIDATED · ${ev.symbol}`,
+  };
+  const stageMap: Record<string, string> = {
+    STOP_UPDATED: 'Signal ● ─ Entry ● ─ BE ● ─ Partial ● ─ **Trail ◉** ─ Close ○',
+    BREAKEVEN: 'Signal ● ─ Entry ● ─ **BE ◉** ─ Partial ○ ─ Trail ○ ─ Close ○',
+    PARTIAL: 'Signal ● ─ Entry ● ─ BE ● ─ **Partial ◉** ─ Trail ○ ─ Close ○',
+    RUNNER: 'Signal ● ─ Entry ● ─ BE ● ─ Partial ● ─ **Trail ◉** ─ Close ○',
+    OPENED: 'Signal ● ─ **Entry ◉** ─ BE ○ ─ Partial ○ ─ Trail ○ ─ Close ○',
+    CLOSED: 'Signal ● ─ Entry ● ─ BE ● ─ Partial ● ─ Trail ● ─ **Close ◉**',
   };
   const title = titleMap[kind] || `📡 ${kind} · ${ev.symbol} (${rLabel})`;
   const body = [
     `### ${title}`,
-    `**${ev.direction} · ${ev.symbol}**`,
+    `**${ev.direction} · \`${ev.symbol}\`** · Result **\`${rLabel}\`**`,
     '',
-    `> **Result / Live R:** \`${rLabel}\`  `,
-    `> **Price:** \`${ev.price.toFixed(Math.max(2, Math.min(6, ev.decimals || 4)))}\`  `,
-    ...(ev.reason ? [`> **Detail:** ${ev.reason}`] : []),
+    `> **Action:** ${ev.reason || `${kind} at \`${ev.price.toFixed(Math.max(2, Math.min(6, ev.decimals || 4)))}\``}  `,
+    `> **Price:** \`${ev.price.toFixed(Math.max(2, Math.min(6, ev.decimals || 4)))}\` · **Live R:** \`${rLabel}\``,
+    ...(stageMap[kind] ? ['', `**Stage:** ${stageMap[kind]}`] : []),
   ].join('\n');
 
   return {

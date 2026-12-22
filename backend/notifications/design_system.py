@@ -1,4 +1,4 @@
-"""Unified semantic notification design system for Pirate AMTS v6.
+"""Unified "Obsidian Desk" semantic notification design system for Pirate AMTS v6.
 
 Separates semantic trade/system communication models from platform-specific
 renderers (Discord Embeds, Slack Block Kit, Google Chat Cards v2, Reddit Markdown).
@@ -15,22 +15,22 @@ from backend.core.enums import NotificationEventType
 from backend.core.formatting import format_price
 from backend.core.models import NotificationEvent
 
-# Institutional restrained chromatic palette
-HEX_BULL = "#059669"      # Emerald
-HEX_BEAR = "#E11D48"      # Rose
-HEX_PROTECTED = "#0891B2" # Cyan-teal (BE / protected stop)
-HEX_PROFIT = "#D97706"    # Gold (partial profit / runner)
-HEX_WARNING = "#F59E0B"   # Amber (invalidated / failed exec)
-HEX_CRITICAL = "#DC2626"  # Crimson (critical system alert)
-HEX_NEUTRAL = "#475569"   # Slate (summaries / regime / info)
+# Refined Obsidian Desk chromatic palette (crisp on dark & light themes)
+HEX_BULL = "#10B981"       # Emerald 500
+HEX_BEAR = "#F43F5E"       # Rose 500
+HEX_PROTECTED = "#06B6D4"  # Cyan 500 (BE / risk cut / trail)
+HEX_PROFIT = "#EAB308"     # Amber-Gold 500 (partial / runner / stack)
+HEX_WARNING = "#F59E0B"    # Amber 500 (step-1 cut / invalidated)
+HEX_CRITICAL = "#EF4444"   # Red 500 (rejected / critical)
+HEX_NEUTRAL = "#64748B"    # Slate 500 (summaries / regime / info)
 
-INT_BULL = 0x059669
-INT_BEAR = 0xE11D48
-INT_PROTECTED = 0x0891B2
-INT_PROFIT = 0xD97706
+INT_BULL = 0x10B981
+INT_BEAR = 0xF43F5E
+INT_PROTECTED = 0x06B6D4
+INT_PROFIT = 0xEAB308
 INT_WARNING = 0xF59E0B
-INT_CRITICAL = 0xDC2626
-INT_NEUTRAL = 0x475569
+INT_CRITICAL = 0xEF4444
+INT_NEUTRAL = 0x64748B
 
 LIFECYCLE_STAGES: tuple[str, ...] = ("Signal", "Entry", "BE", "Partial", "Trail", "Close")
 
@@ -77,26 +77,40 @@ def _delta_pct(price: float, ref: float) -> str:
     return f"{pct:+.2f}%"
 
 
+def _short_tf_code(raw_tf: str) -> str:
+    clean = (raw_tf or "5M").strip().upper()
+    if m := re.match(r"^(\d+)M$", clean):
+        return f"M{m.group(1)}"
+    if m := re.match(r"^(\d+)H$", clean):
+        return f"H{m.group(1)}"
+    if m := re.match(r"^(\d+)D$", clean):
+        return f"D{m.group(1)}"
+    return clean
+
+
 def build_stage_ribbon(stage_index: int | None, *, style: Literal["md", "slack", "plain"] = "plain") -> str:
+    """Render a crisp dot-progression lifecycle track (● completed, ◉ active, ○ upcoming)."""
     if stage_index is None:
         return ""
     idx = max(0, min(len(LIFECYCLE_STAGES) - 1, stage_index))
     parts: list[str] = []
     for i, label in enumerate(LIFECYCLE_STAGES):
-        if i == idx:
+        if i < idx:
+            parts.append(f"{label} ●")
+        elif i == idx:
             if style == "md":
-                parts.append(f"**{label}**")
+                parts.append(f"**{label} ◉**")
             elif style == "slack":
-                parts.append(f"*{label}*")
+                parts.append(f"*{label} ◉*")
             else:
-                parts.append(f"[{label.upper()}]")
+                parts.append(f"[{label.upper()} ◉]")
         else:
-            parts.append(label)
-    return " › ".join(parts)
+            parts.append(f"{label} ○")
+    return " ─ ".join(parts)
 
 
-def build_r_gauge(current_r: float, *, min_r: float = -1.0, max_r: float = 2.0, width: int = 13) -> str:
-    """Render a compact monospace gauge showing trade progress between SL (-1R) and TP (+2R)."""
+def build_r_gauge(current_r: float, *, min_r: float = -1.0, max_r: float = 2.0, width: int = 10) -> str:
+    """Render a compact mobile-safe monospace gauge showing trade progress between SL and TP."""
     span = max(0.1, max_r - min_r)
     clamped = max(min_r, min(max_r, current_r))
     pos = int(round(((clamped - min_r) / span) * (width - 1)))
@@ -109,7 +123,7 @@ def build_r_gauge(current_r: float, *, min_r: float = -1.0, max_r: float = 2.0, 
             if i != zero_pos:
                 chars[i] = "━"
     chars[pos] = "◆"
-    return f"{min_r:+.0f}R [{''.join(chars)}] {max_r:+.0f}R  ({current_r:+.2f}R)"
+    return f"{min_r:+.0f}R [{''.join(chars)}] {max_r:+.0f}R · {current_r:+.2f}R"
 
 
 @dataclass(slots=True)
@@ -151,6 +165,8 @@ class NotificationSpec:
     lifecycle_stage_index: int | None
     summary_fallback: str
     created_epoch: int
+    symbol: str = ""
+    action_line: str = ""
     price_ladder: list[PriceLevel] = field(default_factory=list)
     metrics: list[MetricItem] = field(default_factory=list)
     transition_line: str = ""
@@ -252,7 +268,7 @@ def _build_ladder(
                 raw_price=entry,
                 price_str=format_price(entry, dec),
                 r_str="0.0R",
-                delta_str="Ref",
+                delta_str="",
             )
         )
     if limit_price is not None and limit_price > 0 and abs(limit_price - entry) > 1e-9:
@@ -264,7 +280,7 @@ def _build_ladder(
                 label="LIMIT",
                 raw_price=limit_price,
                 price_str=format_price(limit_price, dec),
-                r_str=f"+{lim_r:.2f}R better",
+                r_str=f"+{lim_r:.2f}R",
                 delta_str=_delta_pct(limit_price, entry),
             )
         )
@@ -290,13 +306,12 @@ def _build_ladder(
                 delta_str=_delta_pct(stop, entry),
             )
         )
-    # Sort high-to-low so trader's eye immediately reads price geometry!
     levels.sort(key=lambda lv: lv.raw_price, reverse=True)
     return levels
 
 
 def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
-    """Transform a canonical NotificationEvent into a rich platform-agnostic NotificationSpec."""
+    """Transform a canonical NotificationEvent into a refined Obsidian Desk NotificationSpec."""
     p = event.payload
     et = event.event_type
     ref = _short_ref(event)
@@ -305,7 +320,8 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
     name = str(p.get("display_name") or sym)
     direction = str(p.get("direction") or "").upper()
     sig_type = str(p.get("signal_type") or "FLIP").upper()
-    tf = str(p.get("timeframe") or "5M")
+    tf_raw = str(p.get("timeframe") or "5M")
+    tf_code = _short_tf_code(tf_raw)
     dir_icon = "▲" if direction == "BUY" else ("▼" if direction == "SELL" else "•")
     dir_dot = "🟢" if direction == "BUY" else ("🔴" if direction == "SELL" else "⚪")
     is_live = bool(p.get("is_live", False))
@@ -352,15 +368,13 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             plan_bits.append(f"Partial {part_pct:.0f}% @{part_r:.2f}R")
         plan_bits.append(f"Trail {trail_lbl}")
         metrics = [
-            MetricItem("R:R Ratio", f"1:{rr:.1f}", emphasis=True),
+            MetricItem("R:R", f"1:{rr:.1f}", emphasis=True),
             MetricItem("Profile", cfg_ver, emphasis=True),
             MetricItem("Stacking", stack_label),
-            MetricItem("Execution", entry_plan),
             MetricItem("HTF Anchor", htf),
             MetricItem("Regime", regime_val),
+            MetricItem("Execution", entry_plan),
         ]
-        if p.get("rvol_status") in ("PASS", "FAIL"):
-            metrics.append(MetricItem("RVOL", str(p.get("rvol_status"))))
         confirmed_utc = str(p.get("confirmed_utc") or utc_str)
         footer = [f"Confirmed {confirmed_utc}", ref]
         if preset_id:
@@ -368,19 +382,20 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         return _apply_test_tag(NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=f"PIRATE AMTS v6 · SIGNAL CONFIRMED · {ref}",
-            headline=f"{dir_dot} {direction} {sym} · {sig_type} · {tf}",
-            subheadline=f"{name}  |  R:R 1:{rr:.1f}  |  HTF {htf}",
+            headline=f"{dir_dot} {direction} · {name} ({sym}) · {tf_code}",
+            subheadline=f"{sig_type} Setup  ·  R:R 1:{rr:.1f}  ·  HTF {htf}  ·  {cfg_ver}",
             tone=tone,
             color_hex=ch,
             color_int=ci,
             material_icon="trending_up" if direction == "BUY" else "trending_down",
             lifecycle_stage_index=0,
-            summary_fallback=f"PIRATE AMTS {dir_icon} {direction} {sym} ({sig_type} {tf}) Entry {format_price(entry, dec)} SL {format_price(stop, dec)} TP {format_price(target, dec)}",
+            summary_fallback=f"PIRATE AMTS {dir_icon} {direction} {sym} ({sig_type} {tf_code}) Entry {format_price(entry, dec)} SL {format_price(stop, dec)} TP {format_price(target, dec)}",
             created_epoch=created_epoch,
+            action_line=f"Execute {direction} {sig_type} @ {format_price(entry, dec)} · " + " · ".join(plan_bits),
             price_ladder=_build_ladder(entry=entry, stop=stop, target=target, rr=rr, dec=dec, limit_price=limit_px),
             metrics=metrics,
-            narrative="Plan: " + " · ".join(plan_bits),
             footer_bits=footer,
             status_badge="CONFIRMED",
         ), test_tag)
@@ -404,22 +419,24 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         net_risk = _safe_float(p.get("active_net_risk_r"), 1.0)
         if is_stack:
             kicker = f"PIRATE AMTS v6 · RISK-FREE STACK #{stack_leg}/{max(max_stack, stack_leg)} · {ref}"
-            headline = f"⚡ STACK #{stack_leg}/{max(max_stack, stack_leg)} · {sym} {direction}"
+            headline = f"⚡ PROFIT LOCKED · STACK #{stack_leg}/{max(max_stack, stack_leg)} · {sym} {direction}"
             subheadline = f"{name} · {sig_type} · Prior legs BE-locked ({stack_mode})"
+            action_line = f"Open Stack #{stack_leg}/{max(max_stack, stack_leg)} {direction} @ {format_price(entry, dec)} · Max Net Risk <= {net_risk:.1f}R ({stack_mode})"
             metrics = [
-                MetricItem("Net Risk", f"<= {net_risk:.1f}R (Prior BE-locked)", emphasis=True),
+                MetricItem("Net Risk", f"<= {net_risk:.1f}R (BE-locked)", emphasis=True),
                 MetricItem("Stack Trail", stack_mode, emphasis=True),
                 MetricItem("Profile", cfg_ver),
-                MetricItem("Size", f"{rem_pct:.0f}% ({mode_badge})"),
+                MetricItem("Leg Size", f"{rem_pct:.0f}% ({mode_badge})"),
                 MetricItem("Entry Mode", _format_entry_mode(str(p.get("entry_mode") or "IMMEDIATE_CLOSE"))),
                 MetricItem("Live R", f"{r_now:+.2f}R"),
             ]
-            narrative = f"Continuation add-on #{stack_leg} triggered while all prior {sym} legs sit at Breakeven or better. Combined open net risk stays capped <= 1.0R."
+            narrative = f"Continuation add-on #{stack_leg} fired while all prior {sym} legs sit at Breakeven or better."
             badge = f"STACK #{stack_leg}"
         else:
             kicker = f"PIRATE AMTS v6 · POSITION OPEN · {ref}"
             headline = f"{dir_dot} ACTIVE · {sym} {direction}"
             subheadline = f"{name} · {sig_type} · {mode_badge}"
+            action_line = f"Track {direction} @ {format_price(entry, dec)} · SL {format_price(init_sl, dec)} · TP {format_price(target, dec)}"
             metrics = [
                 MetricItem("Entry Mode", _format_entry_mode(str(p.get("entry_mode") or "IMMEDIATE_CLOSE"))),
                 MetricItem("Size", f"{rem_pct:.0f}%" + (f" (${_safe_float(p.get('stake_usd')):.0f} × {int(p.get('multiplier', 100))}x)" if p.get("stake_usd") else "")),
@@ -436,6 +453,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         return _apply_test_tag(NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=kicker,
             headline=headline,
             subheadline=subheadline,
@@ -446,6 +464,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=1,
             summary_fallback=f"{badge} {sym} {direction} @ {format_price(entry, dec)} ({mode_badge}) SL {format_price(init_sl, dec)}",
             created_epoch=created_epoch,
+            action_line=action_line,
             price_ladder=_build_ladder(entry=entry, stop=init_sl, target=target, rr=rr, dec=dec, current_price=cur, stop_label="INIT SL"),
             metrics=metrics,
             gauge_line=build_r_gauge(r_now, max_r=max(2.0, rr)),
@@ -468,6 +487,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         return NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=f"PIRATE AMTS v6 · LIVE UPDATE · {ref}",
             headline=f"{dir_dot} {sym} {direction} · {r_now:+.2f}R",
             subheadline=f"{name} · {str(p.get('duration') or '')} elapsed · {mode_badge}",
@@ -502,15 +522,17 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         be_off = ((new_sl - entry) / risk if direction == "BUY" else (entry - new_sl) / risk) if risk > 1e-12 else _safe_float(p.get("be_offset_r"))
         max_stack = int(p.get("max_stack") or 1)
         stack_unlocked = bool(p.get("stacking_unlocked")) or (max_stack > 1)
-        narr = f"Move SL to {format_price(new_sl, dec)} ({be_off:+.2f}R lock). Initial risk distance remains immutable."
+        action_txt = f"Move SL {format_price(init_sl, dec)} ➜ {format_price(new_sl, dec)} ({be_off:+.2f}R lock)"
         if stack_unlocked:
-            narr += f" Risk-Free Trend Stacking unlocked (up to {max_stack}x)."
+            action_txt += f" · Stack #{max_stack} unlocked"
+        narr = "Initial risk distance remains immutable for accurate R tracking."
         return _apply_test_tag(NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=f"PIRATE AMTS v6 · RISK PROTECTED · {ref}",
-            headline=f"🛡 BREAKEVEN · {sym} {direction}",
-            subheadline=f"Milestone {r_now:+.2f}R hit · Move SL to {format_price(new_sl, dec)}",
+            headline=f"🛡️ BREAKEVEN SECURED · {sym} {direction}",
+            subheadline=f"Milestone {r_now:+.2f}R hit · {mode_badge}",
             tone="protected",
             color_hex=ch,
             color_int=ci,
@@ -518,6 +540,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=2,
             summary_fallback=f"BREAKEVEN {sym} {direction} ({r_now:+.2f}R) SL {format_price(init_sl, dec)} -> {format_price(new_sl, dec)}",
             created_epoch=created_epoch,
+            action_line=action_txt,
             transition_line=f"SL {format_price(init_sl, dec)} ➜ {format_price(new_sl, dec)} ({be_off:+.2f}R lock)",
             gauge_line=build_r_gauge(r_now),
             metrics=[
@@ -547,21 +570,22 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         ch, ci = _tone_colors(tone)
         if is_step1:
             kicker = f"PIRATE AMTS v6 · 2-STEP RISK REDUCTION · {ref}"
-            headline = f"🛡 RISK CUT (STEP 1) · {sym} {direction}"
-            subheadline = f"{trail_mode} · Exposure cut to {locked_r:+.2f}R"
-            narr = f"Move SL to {format_price(new_sl, dec)} ({locked_r:+.2f}R) — risk cut ahead of Breakeven."
+            headline = f"🛡️ STOP TIGHTENED · {sym} {direction}"
+            subheadline = f"{trail_mode} · Exposure reduced to {locked_r:+.2f}R"
+            action_txt = f"Move SL {format_price(old_sl, dec)} ➜ {format_price(new_sl, dec)} ({locked_r:+.2f}R) — Risk cut ahead of Breakeven"
             badge = f"RISK CUT {locked_r:+.2f}R"
             icon = "shield"
         else:
             kicker = f"PIRATE AMTS v6 · STOP ADJUSTED · {ref}"
-            headline = f"📐 TRAIL STOP · {sym} {direction}"
+            headline = f"📐 TRAILING STOP MOVED · {sym} {direction}"
             subheadline = f"{trail_mode} · {locked_r:+.2f}R secured"
-            narr = f"Move SL to {format_price(new_sl, dec)} to lock {locked_r:+.2f}R under {trail_mode}."
+            action_txt = f"Shift SL {format_price(old_sl, dec)} ➜ {format_price(new_sl, dec)} ({locked_r:+.2f}R locked) · {trail_mode}"
             badge = f"TRAIL {locked_r:+.2f}R"
             icon = "tune"
         return _apply_test_tag(NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=kicker,
             headline=headline,
             subheadline=subheadline,
@@ -570,8 +594,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             color_int=ci,
             material_icon=icon,
             lifecycle_stage_index=2 if is_step1 else 4,
-            summary_fallback=f"{'RISK CUT' if is_step1 else 'STOP UPDATED'} {sym} {direction}: {format_price(old_sl, dec)} -> {format_price(new_sl, dec)} ({locked_r:+.2f}R)",
+            summary_fallback=f"{'STOP TIGHTENED' if is_step1 else 'TRAILING STOP MOVED'} {sym} {direction}: {format_price(old_sl, dec)} -> {format_price(new_sl, dec)} ({locked_r:+.2f}R)",
             created_epoch=created_epoch,
+            action_line=action_txt,
             transition_line=f"SL {format_price(old_sl, dec)} ➜ {format_price(new_sl, dec)} ({locked_r:+.2f}R)",
             gauge_line=build_r_gauge(r_now),
             metrics=[
@@ -580,7 +605,6 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
                 MetricItem("Current", format_price(cur, dec)),
                 MetricItem("Engine", trail_mode),
             ],
-            narrative=narr,
             footer_bits=[utc_str, ref, mode_badge],
             status_badge=badge,
         ), test_tag)
@@ -598,8 +622,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         return _apply_test_tag(NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=f"PIRATE AMTS v6 · PARTIAL SECURED · {ref}",
-            headline=f"◆ PARTIAL PROFIT · {sym} {direction}",
+            headline=f"💰 PARTIAL TAKEN · {sym} {direction}",
             subheadline=f"{partial_pct:.0f}% banked at {r_now:+.2f}R · {rem_pct:.0f}% runner active",
             tone="profit",
             color_hex=ch,
@@ -608,6 +633,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=3,
             summary_fallback=f"PARTIAL {sym} {direction} {partial_pct:.0f}% @ {format_price(cur, dec)} (Banked {banked_r:+.2f}R, {rem_pct:.0f}% remaining)",
             created_epoch=created_epoch,
+            action_line=f"Bank {partial_pct:.0f}% at {format_price(cur, dec)} ({banked_r:+.2f}R locked) · Trail {rem_pct:.0f}% via {trail_lbl}",
             gauge_line=build_r_gauge(r_now),
             metrics=[
                 MetricItem("Fill Price", format_price(cur, dec), emphasis=True),
@@ -616,7 +642,6 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
                 MetricItem("Active SL", format_price(cur_sl, dec)),
                 MetricItem("Peak MFE", f"{mfe:+.2f}R"),
             ],
-            narrative=f"Bank {partial_pct:.0f}% at {format_price(cur, dec)} ({banked_r:+.2f}R locked); trail remaining {rem_pct:.0f}% via {trail_lbl}.",
             footer_bits=[utc_str, ref, mode_badge],
             status_badge=f"PARTIAL ({banked_r:+.2f}R)",
         ), test_tag)
@@ -627,11 +652,12 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         cur_sl = _safe_float(p.get("current_stop"))
         r_now = _safe_float(p.get("r_multiple"), 2.0)
         rem_pct = _safe_float(p.get("remaining_size_pct"), 50.0)
-        return NotificationSpec(
+        return _apply_test_tag(NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=f"PIRATE AMTS v6 · RUNNER ENGAGED · {ref}",
-            headline=f"⚡ RUNNER ACTIVE · {sym} {direction}",
+            headline=f"⚡ PROFIT LOCKED · RUNNER · {sym} {direction}",
             subheadline=f"Milestone {r_now:+.2f}R · Trailing {rem_pct:.0f}% position",
             tone="profit",
             color_hex=ch,
@@ -640,6 +666,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=4,
             summary_fallback=f"RUNNER {sym} {direction} @ {format_price(cur, dec)} ({r_now:+.2f}R) Locked SL {format_price(cur_sl, dec)}",
             created_epoch=created_epoch,
+            action_line=f"Raise floor to {format_price(cur_sl, dec)} · Let {rem_pct:.0f}% runner ride",
             gauge_line=build_r_gauge(r_now, max_r=max(3.0, r_now + 0.5)),
             metrics=[
                 MetricItem("Current", format_price(cur, dec), emphasis=True),
@@ -647,10 +674,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
                 MetricItem("Live R", f"{r_now:+.2f}R"),
                 MetricItem("Runner Size", f"{rem_pct:.0f}%"),
             ],
-            narrative="Profit floor raised; remaining leg tracks extended trend momentum.",
             footer_bits=[utc_str, ref, mode_badge],
             status_badge=f"RUNNER {r_now:+.2f}R",
-        )
+        ), test_tag)
 
     if et in (NotificationEventType.TAKE_PROFIT_HIT, NotificationEventType.POSITION_CLOSED):
         r_val = _safe_float(p.get("r_multiple"))
@@ -665,30 +691,46 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         mae = _safe_float(p.get("mae_r"))
         exit_reason = _format_exit_reason(str(p.get("exit_reason") or "CLOSED"))
         banked_r = _safe_float(p.get("banked_r"))
-        kicker = f"PIRATE AMTS v6 · {'TARGET HIT' if is_tp else 'TRADE SETTLED'} · {ref}"
-        headline = f"{'✓ TARGET HIT' if is_tp else '■ CLOSED'} · {sym} {direction} · {r_val:+.2f}R"
+        if is_tp:
+            kicker = f"PIRATE AMTS v6 · TARGET HIT · {ref}"
+            headline = f"🏆 TARGET HIT · {sym} {direction} · {r_val:+.2f}R"
+            icon = "verified"
+        elif r_val > 0.01:
+            kicker = f"PIRATE AMTS v6 · TRADE SETTLED · {ref}"
+            headline = f"🏁 WIN · {sym} {direction} · {r_val:+.2f}R"
+            icon = "check_circle"
+        elif abs(r_val) <= 0.01:
+            kicker = f"PIRATE AMTS v6 · TRADE SETTLED · {ref}"
+            headline = f"⚖️ SCRATCH · {sym} {direction} · {r_val:+.2f}R"
+            icon = "check_circle"
+        else:
+            kicker = f"PIRATE AMTS v6 · TRADE SETTLED · {ref}"
+            headline = f"🛑 LOSS CAPPED · {sym} {direction} · {r_val:+.2f}R"
+            icon = "cancel"
         metrics = [
             MetricItem("Net Result", f"{r_val:+.2f}R", emphasis=True),
             MetricItem("Outcome", outcome, emphasis=True),
+            MetricItem("Exit Reason", exit_reason),
             MetricItem("Duration", dur),
             MetricItem("MFE / MAE", f"{mfe:+.2f}R / {mae:+.2f}R"),
-            MetricItem("Exit Reason", exit_reason),
         ]
         if abs(banked_r) > 0.001:
             metrics.append(MetricItem("Banked Partial", f"{banked_r:+.2f}R"))
         return _apply_test_tag(NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=kicker,
             headline=headline,
-            subheadline=f"{name} · {mode_badge} · {outcome}",
+            subheadline=f"{name} · {mode_badge} · {exit_reason}",
             tone=tone,
             color_hex=ch,
             color_int=ci,
-            material_icon="verified" if is_tp else ("check_circle" if r_val > 0.01 else "cancel"),
+            material_icon=icon,
             lifecycle_stage_index=5,
-            summary_fallback=f"{'TARGET' if is_tp else 'CLOSED'} {sym} {direction} {outcome} {r_val:+.2f}R ({format_price(entry, dec)} -> {format_price(exit_px, dec)}, {dur})",
+            summary_fallback=f"{'TARGET' if is_tp else outcome} {sym} {direction} {r_val:+.2f}R ({format_price(entry, dec)} -> {format_price(exit_px, dec)}, {dur})",
             created_epoch=created_epoch,
+            action_line=f"Settled {r_val:+.2f}R · {exit_reason} · {dur}",
             transition_line=f"{format_price(entry, dec)} ➜ {format_price(exit_px, dec)} ({_delta_pct(exit_px, entry)})",
             metrics=metrics,
             footer_bits=[f"Settled {utc_str}", ref, mode_badge],
@@ -701,6 +743,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         return NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=f"PIRATE AMTS v6 · SIGNAL INVALIDATED · {ref}",
             headline=f"⊘ INVALIDATED · {sym} {direction}",
             subheadline=f"{name} · {sig_type} · No position opened",
@@ -711,8 +754,8 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=None,
             summary_fallback=f"INVALIDATED {sym} {direction} ({sig_type}): {reason}",
             created_epoch=created_epoch,
+            action_line=f"Cancel pending {sym} {direction} order — not a stop-loss event",
             metrics=[MetricItem("Reason", reason), MetricItem("Status", "Not Executed")],
-            narrative="Pending analytical signal cancelled prior to fill. Not a stop-loss event.",
             footer_bits=[utc_str, ref],
             status_badge="INVALIDATED",
         )
@@ -723,6 +766,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         return NotificationSpec(
             event_type=et,
             trade_ref=ref,
+            symbol=sym,
             kicker=f"PIRATE AMTS v6 · EXECUTION FAILED · {ref}",
             headline=f"✕ ORDER REJECTED · {sym} {direction}",
             subheadline=f"{mode_badge} execution attempt did not fill",
@@ -733,13 +777,13 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=None,
             summary_fallback=f"EXECUTION FAILED {sym} {direction}: {reason}",
             created_epoch=created_epoch,
+            action_line="No position opened — operator review recommended",
             metrics=[
                 MetricItem("Instrument", sym),
                 MetricItem("Attempted Mode", str(p.get("execution_mode") or "DERIV_MULTIPLIER_LIVE")),
                 MetricItem("Error", reason),
                 MetricItem("Position", "NONE OPENED", emphasis=True),
             ],
-            narrative="No position was created. Manual operator review recommended.",
             footer_bits=[utc_str, ref],
             status_badge="FAILED",
         )
@@ -850,7 +894,6 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             footer_bits=[utc_str, "Autonomous Robot"],
         )
 
-    # SYSTEM_ALERT (fallback & operational diagnostics)
     sev_tone: Tone = "critical" if int(event.priority) >= 40 else "warning"
     ch, ci = _tone_colors(sev_tone)
     comp = str(p.get("component") or "runtime")

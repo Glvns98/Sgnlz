@@ -1878,11 +1878,12 @@ describe('Pirate AMTS v6 Backend Bridge Adapters', () => {
     const parsed = signalDtoToParsedPost(pbSignal);
     expect(parsed.kind).toBe('signal');
     expect(parsed.channelId).toBe('pirate-bridge');
-    expect(parsed.title).toContain('PIRATE AMTS');
+    expect(parsed.title).toContain('frxXAUUSD');
     expect(parsed.title).toContain('PB');
     expect(parsed.body).toContain('2,648.50');
     expect(parsed.body).toContain('2,644.75');
     expect(parsed.body).toContain('2,656.00');
+    expect(parsed.body).toContain('Action:');
     expect(parsed.card.sym).toBe('frxXAUUSD');
     expect(parsed.card.trigger).toBe('PB');
   });
@@ -1922,8 +1923,96 @@ describe('Pirate AMTS v6 Backend Bridge Adapters', () => {
     const parsed = tradeEventDtoToLifecycle(ev);
     expect(parsed.kind).toBe('lifecycle');
     expect(parsed.parentTs).toBe('bridge-pirate-sig-1');
-    expect(parsed.title).toContain('RISK PROTECTED');
+    expect(parsed.title).toContain('BREAKEVEN SECURED');
     expect(parsed.rLabel).toBe('+1.00R');
     expect(parsed.isFinal).toBe(false);
+  });
+
+  it('parses Obsidian Desk Python AMTS v6 Slack rich_text_quote signal and all 6 lifecycle alerts', () => {
+    const parentTs = '1797950000.000100';
+    const sigMsg = {
+      ts: parentTs,
+      text: 'PIRATE AMTS BUY CRASH1000',
+      attachments: [
+        {
+          color: '#10B981',
+          blocks: [
+            {
+              type: 'header',
+              text: { type: 'plain_text', text: '🟢 BUY · Crash 1000 Index (CRASH1000) · M5', emoji: true },
+            },
+            {
+              type: 'context',
+              elements: [
+                {
+                  type: 'mrkdwn',
+                  text: '*PIRATE AMTS v6 · SIGNAL CONFIRMED · #S-123456*  ·  🏷️ CRASH1000  ·  PB Setup · R:R 1:4.0',
+                },
+              ],
+            },
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    { type: 'text', text: '🎯 TARGET  ', style: { bold: true } },
+                    { type: 'text', text: '6,060.00', style: { code: true } },
+                    { type: 'text', text: '  +4.0R (+1.00%)\n' },
+                    { type: 'text', text: '📍 ENTRY  ', style: { bold: true } },
+                    { type: 'text', text: '6,000.00', style: { code: true } },
+                    { type: 'text', text: '  0.0R\n' },
+                    { type: 'text', text: '🛑 STOP  ', style: { bold: true } },
+                    { type: 'text', text: '5,985.00', style: { code: true } },
+                    { type: 'text', text: '  -1.0R (-0.25%)' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const parsedSig = parseSlackMessage('crash-boom', 'C0CJWBE5E2Z', sigMsg);
+    expect(parsedSig?.kind).toBe('signal');
+    if (parsedSig?.kind === 'signal') {
+      expect(parsedSig.symbol).toBe('CRASH1000');
+      expect(parsedSig.direction).toBe('LONG');
+      expect(parsedSig.entry).toBe(6000);
+      expect(parsedSig.sl).toBe(5985);
+      expect(parsedSig.tp3).toBe(6060);
+    }
+
+    const lifecycleHeaders = [
+      { header: '🛡️ STOP TIGHTENED · CRASH1000 BUY', final: false },
+      { header: '🛡️ BREAKEVEN SECURED · CRASH1000 BUY', final: false },
+      { header: '💰 PARTIAL TAKEN · CRASH1000 BUY', final: false },
+      { header: '📐 TRAILING STOP MOVED · CRASH1000 BUY', final: false },
+      { header: '⚡ PROFIT LOCKED · STACK #2/2 · CRASH1000 BUY', final: false },
+      { header: '🏁 WIN · CRASH1000 BUY · +2.45R', final: true },
+    ];
+    for (let i = 0; i < lifecycleHeaders.length; i++) {
+      const item = lifecycleHeaders[i];
+      const reply = parseSlackMessage('crash-boom', 'C0CJWBE5E2Z', {
+        ts: `179795000${i + 1}.000100`,
+        thread_ts: parentTs,
+        text: item.header,
+        attachments: [
+          {
+            color: '#06B6D4',
+            blocks: [
+              { type: 'header', text: { type: 'plain_text', text: item.header, emoji: true } },
+              { type: 'section', text: { type: 'mrkdwn', text: '*▸ Action:* Move SL · +0.42R' } },
+            ],
+          },
+        ],
+      });
+      expect(reply?.kind).toBe('lifecycle');
+      if (reply?.kind === 'lifecycle') {
+        expect(reply.parentTs).toBe(parentTs);
+        expect(reply.isFinal).toBe(item.final);
+        expect(isImportantLifecycleEvent(reply.kindTag, reply.isFinal)).toBe(true);
+      }
+    }
   });
 });

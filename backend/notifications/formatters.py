@@ -1,4 +1,4 @@
-"""Platform-specific native notification renderers for Discord, Slack, Google Chat, and Reddit.
+"""Platform-specific native "Obsidian Desk" renderers for Discord, Slack, Google Chat, and Reddit.
 
 All renderers consume the semantic `NotificationSpec` produced by `design_system.build_notification_spec`
 so identity, numerical precision, and trade lifecycle stay 100% consistent across every platform.
@@ -12,6 +12,11 @@ from typing import Any
 
 from backend.core.models import NotificationEvent
 from backend.notifications.design_system import (
+    HEX_BEAR,
+    HEX_BULL,
+    HEX_NEUTRAL,
+    HEX_PROFIT,
+    HEX_PROTECTED,
     NotificationSpec,
     build_notification_spec,
     build_stage_ribbon,
@@ -28,22 +33,39 @@ __all__ = [
     "sanitize_public_text",
 ]
 
+_LADDER_EMOJI = {
+    "target": "🎯",
+    "entry": "📍",
+    "limit": "↳ ",
+    "current": "◆ ",
+    "stop": "🛑",
+}
+
+_LADDER_ICON = {
+    "target": "flag",
+    "entry": "my_location",
+    "limit": "subdirectory_arrow_right",
+    "current": "trending_up",
+    "stop": "shield",
+}
+
+_LADDER_HEX = {
+    "target": HEX_BULL,
+    "entry": HEX_NEUTRAL,
+    "limit": HEX_PROTECTED,
+    "current": HEX_PROFIT,
+    "stop": HEX_BEAR,
+}
+
 
 def _render_ladder_monospace(spec: NotificationSpec) -> str:
-    """Format high-to-low price ladder as aligned compact monospace lines."""
+    """Format high-to-low price ladder as aligned compact monospace lines for Discord."""
     if not spec.price_ladder:
         return ""
-    role_icon = {
-        "target": "◎",
-        "entry": "▸",
-        "limit": "↳",
-        "current": "◆",
-        "stop": "✕",
-    }
     w_px = max(len(lv.price_str) for lv in spec.price_ladder)
     lines: list[str] = []
     for lv in spec.price_ladder:
-        icon = role_icon.get(lv.role, "•")
+        icon = _LADDER_EMOJI.get(lv.role, "•")
         extra = f"  {lv.r_str}" if lv.r_str else ""
         if lv.delta_str:
             extra += f" ({lv.delta_str})"
@@ -62,7 +84,7 @@ def _count_and_trim_widgets(widgets: list[dict[str, Any]], budget: int) -> tuple
         if "columns" in w and isinstance(w["columns"], dict):
             cols = w["columns"].get("columnItems", [])
             if isinstance(cols, list):
-                budget -= 1  # count the columns container widget itself
+                budget -= 1
                 if budget <= 0:
                     break
                 new_cols: list[dict[str, Any]] = []
@@ -115,13 +137,15 @@ def sanitize_cards_v2(cards_v2: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def format_discord_payload(event: NotificationEvent) -> tuple[str, dict[str, Any]]:
-    """Build a polished institutional Discord Embed payload (strictly within API limits)."""
+    """Build an Obsidian Desk Discord Rich Embed payload (strictly within API limits)."""
     spec = build_notification_spec(event)
-    desc_parts: list[str] = [sanitize_public_text(spec.subheadline)]
+    desc_parts: list[str] = [f"*{sanitize_public_text(spec.subheadline)}*"]
 
     ladder = _render_ladder_monospace(spec)
     if ladder:
         desc_parts.append(f"```text\n{ladder}\n```")
+    if spec.action_line:
+        desc_parts.append(f"> **Action:** {sanitize_public_text(spec.action_line)}")
     if spec.transition_line:
         desc_parts.append(f"**Path:** `{sanitize_public_text(spec.transition_line)}`")
     if spec.gauge_line:
@@ -136,7 +160,7 @@ def format_discord_payload(event: NotificationEvent) -> tuple[str, dict[str, Any
 
     fields = [
         {"name": m.label[:256], "value": f"`{sanitize_public_text(m.value)[:1000]}`", "inline": True}
-        for m in spec.metrics[:9]
+        for m in spec.metrics[:6]
         if m.value
     ]
     footer_text = sanitize_public_text(" · ".join(spec.footer_bits) or "Pirate AMTS v6")
@@ -166,9 +190,15 @@ def format_discord_root_update_payload(event: NotificationEvent) -> dict[str, An
 
 
 def format_slack_payload(event: NotificationEvent) -> tuple[str, list[dict[str, Any]], str]:
-    """Build valid modern Slack Block Kit payload (mrkdwn single-asterisk ONLY, validated limits)."""
+    """Build valid modern Slack Block Kit payload (native rich_text_quote ladder + Devvit parser parity)."""
     spec = build_notification_spec(event)
     fallback = sanitize_public_text(spec.summary_fallback)[:3000]
+
+    ctx_bits = [f"*{spec.kicker}*"]
+    if spec.symbol:
+        ctx_bits.append(f"🏷️ {spec.symbol}")
+    ctx_bits.append(sanitize_public_text(spec.subheadline))
+
     blocks: list[dict[str, Any]] = [
         {
             "type": "header",
@@ -176,15 +206,44 @@ def format_slack_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
         },
         {
             "type": "context",
-            "elements": [{"type": "mrkdwn", "text": f"*{spec.kicker}*  ·  {sanitize_public_text(spec.subheadline)}"[:2000]}],
+            "elements": [{"type": "mrkdwn", "text": "  ·  ".join(ctx_bits)[:2000]}],
         },
     ]
 
-    ladder = _render_ladder_monospace(spec)
-    if ladder:
+    if spec.price_ladder:
+        quote_elems: list[dict[str, Any]] = []
+        for idx, lv in enumerate(spec.price_ladder):
+            icon = _LADDER_EMOJI.get(lv.role, "•").strip()
+            quote_elems.append({"type": "text", "text": f"{icon} {lv.label}  ", "style": {"bold": True}})
+            quote_elems.append({"type": "text", "text": lv.price_str, "style": {"code": True}})
+            tail_parts: list[str] = []
+            if lv.r_str:
+                tail_parts.append(lv.r_str)
+            if lv.delta_str:
+                tail_parts.append(f"({lv.delta_str})")
+            suffix = ("  " + " ".join(tail_parts)) if tail_parts else ""
+            if idx < len(spec.price_ladder) - 1:
+                suffix += "\n"
+            if suffix:
+                quote_elems.append({"type": "text", "text": suffix})
         blocks.append(
-            {"type": "section", "text": {"type": "mrkdwn", "text": f"```{ladder}```"[:3000]}}
+            {
+                "type": "rich_text",
+                "elements": [{"type": "rich_text_quote", "elements": quote_elems}],
+            }
         )
+
+    if spec.action_line:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": f"*▸ Action:* {sanitize_public_text(spec.action_line)}"[:3000],
+                },
+            }
+        )
+
     if spec.transition_line or spec.gauge_line:
         mid_lines = []
         if spec.transition_line:
@@ -194,20 +253,19 @@ def format_slack_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
         blocks.append(
             {"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(mid_lines)[:3000]}}
         )
+
     if spec.table_rows:
-        tlines = [f"*{r.label}:* `{r.col_a}`" + (f"  ({r.col_b})" if r.col_b else "") for r in spec.table_rows]
+        tlines = [f"{r.label}: {r.col_a}" + (f" · {r.col_b}" if r.col_b else "") for r in spec.table_rows]
         blocks.append(
             {
                 "type": "rich_text",
                 "elements": [
                     {
                         "type": "rich_text_quote",
-                        "elements": [{"type": "text", "text": "\n".join(f"{r.label}: {r.col_a}" + (f" · {r.col_b}" if r.col_b else "") for r in spec.table_rows)}],
+                        "elements": [{"type": "text", "text": "\n".join(tlines)}],
                     }
                 ],
             }
-            if spec.table_rows and len(tlines) >= 2
-            else {"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(tlines)[:3000]}}
         )
 
     if spec.metrics:
@@ -221,7 +279,7 @@ def format_slack_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
                     else f"*{m.label}*\n*`{sanitize_public_text(m.value)}`*"
                 )[:2000],
             }
-            for m in spec.metrics[:10]
+            for m in spec.metrics[:6]
             if m.value
         ]
         if fields:
@@ -246,35 +304,58 @@ def format_slack_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
 
 
 def format_gchat_payload(event: NotificationEvent) -> tuple[str, list[dict[str, Any]]]:
-    """Build native Google Chat Cards v2 payload with materialIcon, decoratedText & 2-column layout."""
+    """Build Obsidian Desk Google Chat Cards v2 (no duplicate header, native materialIcon ladder)."""
     spec = build_notification_spec(event)
     fallback = sanitize_public_text(spec.summary_fallback)[:4096]
     hex_c = spec.color_hex
 
     primary_widgets: list[dict[str, Any]] = [
         {
-            "decoratedText": {
-                "topLabel": sanitize_public_text(spec.kicker)[:80],
-                "text": f'<font color="{hex_c}"><b>{html.escape(sanitize_public_text(spec.headline))}</b></font>',
-                "bottomLabel": html.escape(sanitize_public_text(spec.subheadline))[:140],
-                "wrapText": True,
-                "startIcon": {"materialIcon": {"name": spec.material_icon, "fill": True}},
+            "textParagraph": {
+                "text": f'<font color="{HEX_NEUTRAL}">{html.escape(sanitize_public_text(spec.subheadline))}</font>'
             }
         }
     ]
 
-    ladder = _render_ladder_monospace(spec)
-    if ladder:
+    if spec.price_ladder:
+        for lv in spec.price_ladder:
+            lv_hex = _LADDER_HEX.get(lv.role, hex_c)
+            meta_bits = [b for b in (lv.r_str, lv.delta_str) if b]
+            row_widget: dict[str, Any] = {
+                "decoratedText": {
+                    "topLabel": lv.label,
+                    "text": f'<font color="{lv_hex}"><b>{html.escape(lv.price_str)}</b></font>',
+                    "wrapText": False,
+                    "startIcon": {"materialIcon": {"name": _LADDER_ICON.get(lv.role, "label"), "fill": True}},
+                }
+            }
+            if meta_bits:
+                row_widget["decoratedText"]["bottomLabel"] = html.escape(" · ".join(meta_bits))
+            primary_widgets.append(row_widget)
+
+    if spec.action_line:
         primary_widgets.append(
-            {"textParagraph": {"text": f"<pre>{html.escape(ladder)}</pre>"}}
+            {
+                "decoratedText": {
+                    "topLabel": "MT5 ACTION",
+                    "text": f'<font color="{hex_c}"><b>{html.escape(sanitize_public_text(spec.action_line))}</b></font>',
+                    "wrapText": True,
+                    "startIcon": {"materialIcon": {"name": "bolt", "fill": True}},
+                }
+            }
         )
+
     if spec.transition_line:
         primary_widgets.append(
-            {"textParagraph": {"text": f'<b>Path:</b> <font color="{hex_c}">{html.escape(sanitize_public_text(spec.transition_line))}</font>'}}
+            {
+                "textParagraph": {
+                    "text": f'<b>Path:</b> <font color="{hex_c}"><b>{html.escape(sanitize_public_text(spec.transition_line))}</b></font>'
+                }
+            }
         )
     if spec.gauge_line:
         primary_widgets.append(
-            {"textParagraph": {"text": f"<font color=\"{hex_c}\">{html.escape(spec.gauge_line)}</font>"}}
+            {"textParagraph": {"text": f'<font color="{hex_c}">{html.escape(spec.gauge_line)}</font>'}}
         )
     if spec.table_rows:
         t_html = "<br>".join(
@@ -289,7 +370,7 @@ def format_gchat_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
     if spec.metrics:
         left_widgets: list[dict[str, Any]] = []
         right_widgets: list[dict[str, Any]] = []
-        for idx, m in enumerate(spec.metrics[:8]):
+        for idx, m in enumerate(spec.metrics[:6]):
             cell = {
                 "decoratedText": {
                     "topLabel": html.escape(m.label),
@@ -336,7 +417,7 @@ def format_gchat_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
 
 
 def format_reddit_payload(event: NotificationEvent) -> tuple[str, str]:
-    """Build mobile-first editorial Reddit Markdown trade ticket & summary tables."""
+    """Build mobile-first editorial Obsidian Desk Reddit Markdown trade ticket & summary tables."""
     spec = build_notification_spec(event)
     title = sanitize_public_text(f"{spec.headline} | {spec.trade_ref}")[:295]
     lines: list[str] = [
@@ -346,10 +427,10 @@ def format_reddit_payload(event: NotificationEvent) -> tuple[str, str]:
     ]
 
     if spec.price_ladder:
-        role_sym = {"target": "◎", "entry": "▸", "limit": "↳", "current": "◆", "stop": "✕"}
         quote_lines = ["> **Trade Plan**"]
         for lv in spec.price_ladder:
-            parts = [f"{role_sym.get(lv.role, '•')} **{lv.label}** · `{lv.price_str}`"]
+            icon = _LADDER_EMOJI.get(lv.role, "•").strip()
+            parts = [f"{icon} **{lv.label}** · `{lv.price_str}`"]
             if lv.r_str:
                 parts.append(f"`{lv.r_str}`")
             if lv.delta_str:
@@ -358,11 +439,13 @@ def format_reddit_payload(event: NotificationEvent) -> tuple[str, str]:
         lines.append("  \n".join(quote_lines))
         lines.append("")
 
+    if spec.action_line:
+        lines.append(f"> **Action:** {sanitize_public_text(spec.action_line)}")
     if spec.transition_line:
         lines.append(f"> **Path:** `{sanitize_public_text(spec.transition_line)}`")
     if spec.gauge_line:
         lines.append(f"> `{spec.gauge_line}`")
-    if spec.transition_line or spec.gauge_line:
+    if spec.action_line or spec.transition_line or spec.gauge_line:
         lines.append("")
 
     if spec.table_rows and len(spec.table_headers) >= 2:
@@ -376,7 +459,7 @@ def format_reddit_payload(event: NotificationEvent) -> tuple[str, str]:
                 lines.append(f"| **{r.label}** | `{r.col_a}` |")
         lines.append("")
     elif spec.metrics:
-        meta_bits = [f"**{m.label}:** `{sanitize_public_text(m.value)}`" for m in spec.metrics if m.value]
+        meta_bits = [f"**{m.label}:** `{sanitize_public_text(m.value)}`" for m in spec.metrics[:6] if m.value]
         lines.append(" · ".join(meta_bits))
         lines.append("")
 

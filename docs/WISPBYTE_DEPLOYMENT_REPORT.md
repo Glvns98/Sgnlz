@@ -1,6 +1,6 @@
 # Pirate AMTS v6 — Wispbyte Free Tier Deployment Report
 
-**Generated:** 2026-12-22 13:10 UTC  
+**Generated:** 2026-12-22 15:41 UTC *(Obsidian Desk Redesign + `#crash-boom` Slack→Reddit Devvit Routing Verified)*  
 **Target:** Wispbyte Free Tier (`FREE-EU-RO-25` · `35% CPU` · `512 MB RAM` · `1 GB Disk`)  
 **Active Profile:** `validated_v3_gross` (20 OOS-confirmed overrides; zero-cost MT5 signal-pure)  
 **Role:** Autonomous headless **market analysis & signal generation robot** (signals copied externally to MT5).
@@ -23,18 +23,19 @@
 
 ## 2. Channel-by-Channel Live Delivery Matrix (`[TEST / PRE-DEPLOY VERIFICATION]`)
 
-| Lifecycle Stage | Discord | Slack | Google Chat | Reddit |
+| Lifecycle Stage | Discord | Slack (`#crash-boom` → Reddit Devvit) | Google Chat | Reddit (`outbox`) |
 | --- | :---: | :---: | :---: | :---: |
-| 1. New Signal Alert | FAIL (`TimeoutError`) | PASS `HTTP 200` | PASS `HTTP 200` | PASS `200` *(outbox)* |
-| 2a. 2-Step Risk Reduction | FAIL (`TimeoutError (skipped after `) | PASS `HTTP 200` | PASS `HTTP 200` | PASS `200` *(outbox)* |
-| 2b. Breakeven Lock | FAIL (`TimeoutError (skipped after `) | PASS `HTTP 200` | PASS `HTTP 200` | PASS `200` *(outbox)* |
-| 3. Partial Profit Scaling | FAIL (`TimeoutError (skipped after `) | PASS `HTTP 200` | PASS `HTTP 200` | PASS `200` *(outbox)* |
-| 4. Dynamic Trailing Stop | FAIL (`TimeoutError (skipped after `) | PASS `HTTP 200` | PASS `HTTP 200` | PASS `200` *(outbox)* |
-| 5. Risk-Free Trend Stack #2 | FAIL (`TimeoutError (skipped after `) | PASS `HTTP 200` | PASS `HTTP 200` | PASS `200` *(outbox)* |
-| 6. Position Closed / Summary | FAIL (`TimeoutError (skipped after `) | PASS `HTTP 200` | PASS `HTTP 200` | PASS `200` *(outbox)* |
+| 1. New Signal Alert | FAIL (`TimeoutError`) | PASS `HTTP 200` (`C0CJWBE5E2Z`) | PASS `HTTP 200` | PASS `200` *(outbox)* |
+| 2a. 2-Step Risk Reduction | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
+| 2b. Breakeven Lock | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
+| 3. Partial Profit Scaling | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
+| 4. Dynamic Trailing Stop | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
+| 5. Risk-Free Trend Stack #2 | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
+| 6. Position Closed / Summary | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
 
-- **Discord note:** Offline embed/length validation passed 7/7. If `TimeoutError` appears above, outbound `discord.com:443` is blocked/timed out from this local Windows network — re-run `python scripts/wispbyte_preflight.py --broadcast-only` directly inside Wispbyte `FREE-EU-RO-25` to confirm Discord HTTP 200/201.
-- **Reddit note:** Live subreddit OAuth configured = `False`. When unconfigured, sanitized Markdown posts persist to `outbox/reddit/` (`HTTP 200`).
+- **Slack → Reddit (`r/GlvnsOrg`) Auto-Sync Fix:** `SlackAdapter` now routes signals to the exact market channel (`#crash-boom` `C0CJWBE5E2Z`, thread `1797954076.009449`, `#volatility-indices`, `#metals-commodities`, etc.) using native `rich_text_quote` Block Kit + `🏷️ SYMBOL` tags, and we fixed a surrogate-pair emoji regex bug in `my-reddit-app/src/server/slackRelay.ts` (`19/19` Vitest passing). Re-deploy `my-reddit-app` (`npx devvit upload && npx devvit install r/GlvnsOrg`) to apply the parser fix live on Reddit.
+- **Discord note:** Offline embed/length validation passed 7/7 (`DiscordBot` User-Agent, `trust_env=True`, webhook fallback on 401/403). On this local Windows host, `TCP 443` to `discord.com` succeeds but the TLS handshake times out (local ISP/network filtering). Also note `DISCORD_BOT_TOKEN` and `DISCORD_WEBHOOK` are currently in local OS env vars, **not** `.env` — paste them directly into Wispbyte's Environment Variables tab, then run `python scripts/wispbyte_preflight.py --broadcast-only` on `FREE-EU-RO-25` to verify Discord `HTTP 200/201`.
+- **Reddit direct OAuth note:** Live subreddit OAuth configured = `False` (`REDDIT_*` empty in `.env`); sanitized editorial Markdown posts persist to `outbox/reddit/` (`200`).
 
 ## 3. Wispbyte Upload Checklist & Startup Command
 
