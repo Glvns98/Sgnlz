@@ -2015,4 +2015,88 @@ describe('Pirate AMTS v6 Backend Bridge Adapters', () => {
       }
     }
   });
+
+  it('parses Micro-Ticket v3.1 unique-emoji AMTS v6 Slack signals and lifecycle alerts', () => {
+    const parentTs = '1797960000.000100';
+    const sigMsg = {
+      ts: parentTs,
+      text: '❇️ BUY CRASH1000 M5 PB',
+      attachments: [
+        {
+          color: '#00D26A',
+          blocks: [
+            {
+              type: 'header',
+              text: { type: 'plain_text', text: '❇️ BUY · Crash 1000 (CRASH1000) · M5', emoji: true },
+            },
+            {
+              type: 'rich_text',
+              elements: [
+                {
+                  type: 'rich_text_quote',
+                  elements: [
+                    { type: 'text', text: '💎 TARGET  ', style: { bold: true } },
+                    { type: 'text', text: '6,060.00', style: { code: true } },
+                    { type: 'text', text: '  +4.0R (+1.00%)\n' },
+                    { type: 'text', text: '📌 ENTRY  ', style: { bold: true } },
+                    { type: 'text', text: '6,000.00', style: { code: true } },
+                    { type: 'text', text: '\n' },
+                    { type: 'text', text: '🛑 STOP  ', style: { bold: true } },
+                    { type: 'text', text: '5,985.00', style: { code: true } },
+                    { type: 'text', text: '  -1.0R (-0.25%)' },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'context',
+              elements: [
+                { type: 'mrkdwn', text: '🗺️ BE +0.4R · 🏷️ CRASH1000 · <!date^1797960000^{time} UTC|16:00 UTC>' },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const parsedSig = parseSlackMessage('crash-boom', 'C0CJWBE5E2Z', sigMsg);
+    expect(parsedSig?.kind).toBe('signal');
+    if (parsedSig?.kind === 'signal') {
+      expect(parsedSig.symbol).toBe('CRASH1000');
+      expect(parsedSig.direction).toBe('LONG');
+      expect(parsedSig.entry).toBe(6000);
+      expect(parsedSig.sl).toBe(5985);
+      expect(parsedSig.tp3).toBe(6060);
+    }
+
+    const lifecycleHeaders = [
+      { header: '✂️ STOP TIGHTENED · CRASH1000 BUY', final: false },
+      { header: '🔐 BREAKEVEN SECURED · CRASH1000 BUY', final: false },
+      { header: '💰 PARTIAL TAKEN · CRASH1000 BUY', final: false },
+      { header: '📐 TRAILING STOP MOVED · CRASH1000 BUY', final: false },
+      { header: '⚡ PROFIT LOCKED · STACK #2/2 · CRASH1000 BUY', final: false },
+      { header: '👑 WIN · CRASH1000 BUY · +2.45R', final: true },
+    ];
+    for (let i = 0; i < lifecycleHeaders.length; i++) {
+      const item = lifecycleHeaders[i];
+      const reply = parseSlackMessage('crash-boom', 'C0CJWBE5E2Z', {
+        ts: `179796000${i + 1}.000100`,
+        thread_ts: parentTs,
+        text: item.header,
+        attachments: [
+          {
+            color: '#00C2FF',
+            blocks: [
+              { type: 'header', text: { type: 'plain_text', text: item.header, emoji: true } },
+              { type: 'section', text: { type: 'mrkdwn', text: '🛡️ Move SL · +0.42R' } },
+            ],
+          },
+        ],
+      });
+      expect(reply?.kind).toBe('lifecycle');
+      if (reply?.kind === 'lifecycle') {
+        expect(reply.parentTs).toBe(parentTs);
+        expect(reply.isFinal).toBe(item.final);
+      }
+    }
+  });
 });

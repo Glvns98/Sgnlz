@@ -1023,7 +1023,7 @@ function parsePythonScalpSignal(
   const hasQuoteCard =
     blocks.some((b) => b.type === 'rich_text') &&
     /\bENTRY\b/i.test(combinedRaw) &&
-    /\bSTOP\b/i.test(combinedRaw);
+    /\b(STOP|SL)\b/i.test(combinedRaw);
   if (!hasLegacyPlan && !hasProFields && !hasBoxLadder && !hasChronographTable && !hasQuoteCard) {
     return null;
   }
@@ -1052,7 +1052,7 @@ function parsePythonScalpSignal(
     .filter(
       (p) =>
         p &&
-        !/^(?:🟢|🔴|▲|▼)?\s*(?:BUY|SELL|LONG|SHORT)$/i.test(p) &&
+        !/^(?:❇️|🔻|🟢|🔴|▲|▼)?\s*(?:BUY|SELL|LONG|SHORT)$/i.test(p) &&
         !/^(?:M\d+|H\d+|D\d+|\d+[mhdw])$/i.test(p)
     );
   const rawCandidateName = headerParts[0] ?? plainHeader;
@@ -1105,9 +1105,10 @@ function parsePythonScalpSignal(
         if (el.type !== 'rich_text_quote') continue;
         const qText = richElementsToPlain(el.elements);
         for (const ln of qText.split(/\r?\n/)) {
-          const m = ln.match(/^\s*(?:(?:🎯|📍|🛑|↳|◆|•)\s*)?(ENTRY|STOP|TP1|TP2|TP3|TARGET)\b[^\d-]*([-+]?\d[\d,]*(?:\.\d+)?)/iu);
+          const m = ln.match(/^\s*(?:(?:💎|🎯|📌|📍|🛑|🛡️|🧲|🧭|↳|◆|•)\s*)?(ENTRY|STOP|SL|TP1|TP2|TP3|TARGET|TP)\b[^\d-]*([-+]?\d[\d,]*(?:\.\d+)?)/iu);
           if (m) {
-            const key = m[1].toUpperCase();
+            const rawKey = m[1].toUpperCase();
+            const key = rawKey === 'SL' ? 'STOP' : rawKey === 'TP' ? 'TARGET' : rawKey;
             const val = parseNumberToken(m[2]);
             if (Number.isFinite(val)) {
               boxPrices[key] = val;

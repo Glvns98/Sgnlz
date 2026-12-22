@@ -22,7 +22,7 @@ export function signalDtoToParsedPost(sig: SignalDto): ParsedSlackSignal {
   const tsSec = Math.floor(sig.published_epoch);
   const timeUtc = new Date(tsSec * 1000).toISOString().slice(11, 16) + ' UTC';
   const trig = sig.triggers[0] || 'FLIP';
-  const dot = sig.direction === 'LONG' ? '🟢' : '🔴';
+  const dot = sig.direction === 'LONG' ? '❇️' : '🔻';
 
   const card: SignalCardPostData = {
     kind: 'signal',
@@ -69,13 +69,13 @@ export function signalDtoToParsedPost(sig: SignalDto): ParsedSlackSignal {
   const title = `${dot} ${sig.direction} · ${sig.symbol} · ${card.tf} (${trig})`.slice(0, 295);
   const body = [
     `### ${dot} ${sig.direction} · ${sig.symbol} (\`${card.tf}\` · \`${trig}\` · \`1:${(Math.abs(tp3 - entry) / risk).toFixed(1)}R\`)`,
-    `> 🎯 **TP** · \`${fmt(tp3)}\` · \`+${(Math.abs(tp3 - entry) / risk).toFixed(1)}R\`  `,
-    `> 📍 **ENTRY** · \`${fmt(entry)}\`  `,
-    `> 🛡️ **SL** · \`${fmt(sl)}\` · \`-1.0R\``,
+    `> 💎 **TP** · \`${fmt(tp3)}\` · \`+${(Math.abs(tp3 - entry) / risk).toFixed(1)}R\`  `,
+    `> 📌 **ENTRY** · \`${fmt(entry)}\`  `,
+    `> 🛑 **SL** · \`${fmt(sl)}\` · \`-1.0R\``,
     '',
-    `⚡ HTF \`${sig.explain?.mtf_explain || 'BULL'}\` · \`${card.regime}\`  `,
+    `🗺️ HTF \`${sig.explain?.mtf_explain || 'BULL'}\` · \`${card.regime}\`  `,
     `**Stage:** **Entry** › BE › Partial › Trail › Exit  `,
-    `^(⏱️ ${timeUtc} · !follow for alerts)`,
+    `^(🕒 ${timeUtc} · !follow for alerts)`,
   ].join('\n');
 
   const detail: SignalCardDetail = {
@@ -142,13 +142,13 @@ export function tradeEventDtoToLifecycle(ev: TradeEventDto): ParsedSlackLifecycl
   const rLabel = `${ev.r_total >= 0 ? '+' : ''}${ev.r_total.toFixed(2)}R`;
   const kind = ev.kind.toUpperCase();
   const titleMap: Record<string, string> = {
-    STOP_UPDATED: ev.r_total < 0 ? `🛡️ STOP TIGHTENED · ${ev.symbol} (${rLabel})` : `📐 TRAILING STOP MOVED · ${ev.symbol} (${rLabel})`,
-    BREAKEVEN: `🛡️ BREAKEVEN SECURED · ${ev.symbol} (${rLabel})`,
+    STOP_UPDATED: ev.r_total < 0 ? `✂️ STOP TIGHTENED · ${ev.symbol} (${rLabel})` : `📐 TRAILING STOP MOVED · ${ev.symbol} (${rLabel})`,
+    BREAKEVEN: `🔐 BREAKEVEN SECURED · ${ev.symbol} (${rLabel})`,
     PARTIAL: `💰 PARTIAL TAKEN · ${ev.symbol} (${rLabel})`,
-    RUNNER: `⚡ PROFIT LOCKED · RUNNER · ${ev.symbol} (${rLabel})`,
+    RUNNER: `🚀 PROFIT LOCKED · RUNNER · ${ev.symbol} (${rLabel})`,
     OPENED: `⚡ PROFIT LOCKED · STACK · ${ev.symbol} (${rLabel})`,
-    CLOSED: ev.r_total > 0.01 ? `🏁 WIN · ${ev.symbol} (${rLabel})` : Math.abs(ev.r_total) <= 0.01 ? `⚖️ SCRATCH · ${ev.symbol} (${rLabel})` : `🛑 LOSS CAPPED · ${ev.symbol} (${rLabel})`,
-    INVALIDATED: `⊘ SIGNAL INVALIDATED · ${ev.symbol}`,
+    CLOSED: ev.r_total > 0.01 ? `👑 WIN · ${ev.symbol} (${rLabel})` : Math.abs(ev.r_total) <= 0.01 ? `⚖️ SCRATCH · ${ev.symbol} (${rLabel})` : `🟥 LOSS CAPPED · ${ev.symbol} (${rLabel})`,
+    INVALIDATED: `💨 SIGNAL INVALIDATED · ${ev.symbol}`,
   };
   const stageMap: Record<string, string> = {
     STOP_UPDATED: 'Signal ● ─ Entry ● ─ BE ● ─ Partial ● ─ **Trail ◉** ─ Close ○',

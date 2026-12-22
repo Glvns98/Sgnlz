@@ -33,18 +33,18 @@ __all__ = [
 ]
 
 _LADDER_EMOJI = {
-    "target": "🎯",
-    "entry": "📍",
-    "limit": "↳",
-    "current": "◆",
-    "stop": "🛡️",
+    "target": "💎",
+    "entry": "📌",
+    "limit": "🧲",
+    "current": "🧭",
+    "stop": "🛑",
 }
 
 _SLACK_LADDER_EMOJI = {
-    "target": "🎯",
-    "entry": "📍",
-    "limit": "↳",
-    "current": "◆",
+    "target": "💎",
+    "entry": "📌",
+    "limit": "🧲",
+    "current": "🧭",
     "stop": "🛑",
 }
 
@@ -132,19 +132,19 @@ def format_discord_payload(event: NotificationEvent) -> tuple[str, dict[str, Any
         desc_parts.append(f"*{sanitize_public_text(spec.subheadline)}*")
         # Ordered cleanly: ENTRY | STOP | TARGET (+ optional LIMIT) on one horizontal row
         by_role = {lv.role: lv for lv in spec.price_ladder}
-        for role, title in (("entry", "📍 ENTRY"), ("stop", "🛡️ STOP"), ("target", "🎯 TARGET"), ("limit", "↳ LIMIT")):
+        for role, title in (("entry", "📌 ENTRY"), ("stop", "🛑 STOP"), ("target", "💎 TARGET"), ("limit", "🧲 LIMIT")):
             lv = by_role.get(role)
             if lv is None:
                 continue
             extra = f" `{lv.r_str}`" if lv.r_str else ""
             fields.append({"name": title, "value": f"**`{lv.price_str}`**{extra}", "inline": True})
         if spec.action_line:
-            desc_parts.append(f"⚡ {sanitize_public_text(spec.action_line)}")
+            desc_parts.append(f"{spec.action_icon} {sanitize_public_text(spec.action_line)}")
     else:
         if spec.transition_line:
             desc_parts.append(f"**`{sanitize_public_text(spec.transition_line)}`**")
         if spec.action_line:
-            desc_parts.append(f"⚡ {sanitize_public_text(spec.action_line)}")
+            desc_parts.append(f"{spec.action_icon} {sanitize_public_text(spec.action_line)}")
         if spec.table_rows:
             tlines = [f"{r.label:<12} {r.col_a:<9} {r.col_b}".rstrip() for r in spec.table_rows]
             desc_parts.append("```text\n" + "\n".join(tlines) + "\n```")
@@ -200,7 +200,8 @@ def format_slack_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
         quote_elems: list[dict[str, Any]] = []
         for idx, lv in enumerate(spec.price_ladder):
             icon = _SLACK_LADDER_EMOJI.get(lv.role, "•")
-            quote_elems.append({"type": "text", "text": f"{icon} {lv.label}  ", "style": {"bold": True}})
+            slack_lbl = {"TP": "TARGET", "SL": "STOP"}.get(lv.label, lv.label)
+            quote_elems.append({"type": "text", "text": f"{icon} {slack_lbl}  ", "style": {"bold": True}})
             quote_elems.append({"type": "text", "text": lv.price_str, "style": {"code": True}})
             tail = f"  {lv.r_str}" if lv.r_str else ""
             if lv.delta_str:
@@ -220,7 +221,7 @@ def format_slack_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
         if spec.transition_line:
             body_lines.append(f"*`{sanitize_public_text(spec.transition_line)}`*")
         if spec.action_line:
-            body_lines.append(f"⚡ {sanitize_public_text(spec.action_line)}")
+            body_lines.append(f"{spec.action_icon} {sanitize_public_text(spec.action_line)}")
         if spec.table_rows:
             body_lines.extend(f"*{r.label}:* `{r.col_a}` {r.col_b}".strip() for r in spec.table_rows)
         if spec.metrics:
@@ -234,7 +235,7 @@ def format_slack_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
     date_token = f"<!date^{spec.created_epoch}^{{time}} UTC|{utc_fb}>"
     ctx_parts: list[str] = []
     if spec.price_ladder and spec.action_line:
-        ctx_parts.append(f"⚡ {sanitize_public_text(spec.action_line)}")
+        ctx_parts.append(f"{spec.action_icon} {sanitize_public_text(spec.action_line)}")
     if spec.symbol:
         ctx_parts.append(f"🏷️ {spec.symbol}")
     if spec.subheadline and "[TEST]" in spec.subheadline:
@@ -289,7 +290,7 @@ def format_gchat_payload(event: NotificationEvent) -> tuple[str, list[dict[str, 
 
     if spec.action_line:
         widgets.append(
-            {"textParagraph": {"text": f"⚡ <b>{html.escape(sanitize_public_text(spec.action_line))}</b>"}}
+            {"textParagraph": {"text": f"{spec.action_icon} <b>{html.escape(sanitize_public_text(spec.action_line))}</b>"}}
         )
 
     foot_bits: list[str] = []
@@ -345,7 +346,7 @@ def format_reddit_payload(event: NotificationEvent) -> tuple[str, str]:
         lines.append("")
 
     if spec.action_line:
-        lines.append(f"⚡ {sanitize_public_text(spec.action_line)}  ")
+        lines.append(f"{spec.action_icon} {sanitize_public_text(spec.action_line)}  ")
     if spec.lifecycle_stage_index is not None:
         lines.append(f"**Stage:** {build_stage_ribbon(spec.lifecycle_stage_index, style='md')}  ")
     if spec.footer_bits:

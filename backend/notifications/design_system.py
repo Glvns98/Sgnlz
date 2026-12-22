@@ -36,6 +36,34 @@ LIFECYCLE_STAGES: tuple[str, ...] = ("Entry", "BE", "Partial", "Trail", "Exit")
 
 Tone = Literal["bull", "bear", "protected", "profit", "warning", "critical", "neutral"]
 
+MARKET_CATEGORY_EMOJI: dict[str, str] = {
+    "metals": "🥇",
+    "crash_boom": "💥",
+    "volatility_indices": "🌊",
+    "jump_indices": "🦘",
+    "step_indices": "🪜",
+    "range_break": "🔓",
+    "daily_reset": "🔄",
+    "forex_majors": "💱",
+    "forex_minors": "🌐",
+    "fx_baskets": "🧺",
+    "crypto": "🪙",
+    "stock_indices": "🏛️",
+}
+
+SIGNAL_TYPE_EMOJI: dict[str, str] = {
+    "FLIP": "🔀",
+    "PB": "🧲",
+}
+
+
+def _cat_emoji(category: str) -> str:
+    return MARKET_CATEGORY_EMOJI.get((category or "").lower(), "🧭")
+
+
+def _sig_emoji(sig_type: str) -> str:
+    return SIGNAL_TYPE_EMOJI.get((sig_type or "").upper(), "✨")
+
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(token|secret|password|api_key|app_id|authorization|client_secret)\s*[:=]\s*\S+"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]+\b"),
@@ -165,6 +193,7 @@ class NotificationSpec:
     created_epoch: int
     symbol: str = ""
     slack_headline: str = ""
+    action_icon: str = "⚡"
     action_line: str = ""
     price_ladder: list[PriceLevel] = field(default_factory=list)
     metrics: list[MetricItem] = field(default_factory=list)
@@ -313,7 +342,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
     direction = str(p.get("direction") or "").upper()
     sig_type = str(p.get("signal_type") or "FLIP").upper()
     tf_code = _short_tf_code(str(p.get("timeframe") or "5M"))
-    dir_dot = "🟢" if direction == "BUY" else ("🔴" if direction == "SELL" else "⚪")
+    dir_dot = "❇️" if direction == "BUY" else ("🔻" if direction == "SELL" else "⚪")
     is_live = bool(p.get("is_live", False))
     mode_tag = "LIVE" if is_live else "PAPER"
     cfg_ver = str(p.get("config_version") or "")
@@ -346,7 +375,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             plan_bits.append(f"{max_stack}x Stack")
 
         confirmed_utc = str(p.get("confirmed_utc") or utc_str)
-        footer = [f"📊 {htf}", f"⏱️ {confirmed_utc}", ref]
+        footer = [f"🧭 {htf}", f"🕒 {confirmed_utc}", ref]
         if cfg_ver and cfg_ver != "baseline_v1":
             footer.insert(1, cfg_ver)
         return _apply_test_tag(NotificationSpec(
@@ -356,7 +385,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             kicker=f"AMTS v6 · {ref}",
             headline=f"{dir_dot} {direction} · {sym} · {tf_code}",
             slack_headline=f"{dir_dot} {direction} · {name} ({sym}) · {tf_code}",
-            subheadline=f"{name} · {sig_type} · 1:{rr:.1f}R",
+            subheadline=f"{_cat_emoji(event.market_category)} {name} · {_sig_emoji(sig_type)} {sig_type} · 1:{rr:.1f}R",
             tone=tone,
             color_hex=ch,
             color_int=ci,
@@ -364,6 +393,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=0,
             summary_fallback=f"{dir_dot} {direction} {sym} {tf_code} {sig_type} · E {format_price(entry, dec)} · SL {format_price(stop, dec)} · TP {format_price(target, dec)}",
             created_epoch=created_epoch,
+            action_icon="🗺️",
             action_line=" · ".join(plan_bits),
             price_ladder=_build_ladder(entry=entry, stop=stop, target=target, rr=rr, dec=dec, limit_price=limit_px),
             footer_bits=footer,
@@ -386,16 +416,18 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         rr = (abs(target - entry) / risk) if risk > 1e-12 else 2.0
         net_risk = _safe_float(p.get("active_net_risk_r"), 1.0)
         if is_stack:
-            headline = f"🚀 STACK #{stack_leg}/{max(max_stack, stack_leg)} · {sym} {direction}"
+            headline = f"⚡ STACK #{stack_leg}/{max(max_stack, stack_leg)} · {sym} {direction}"
             slack_hl = f"⚡ PROFIT LOCKED · STACK #{stack_leg}/{max(max_stack, stack_leg)} · {sym} {direction}"
-            sub = f"{name} · {sig_type} · {stack_mode}"
+            sub = f"{_cat_emoji(event.market_category)} {name} · {_sig_emoji(sig_type)} {sig_type} · {stack_mode}"
             act = f"Prior BE-Locked · Net Risk <= {net_risk:.1f}R"
+            act_icon = "🔗"
             badge = f"STACK #{stack_leg}"
         else:
-            headline = f"{dir_dot} ACTIVE · {sym} {direction}"
+            headline = f"🔥 ACTIVE · {sym} {direction}"
             slack_hl = headline
-            sub = f"{name} · {sig_type} · {mode_tag}"
+            sub = f"{_cat_emoji(event.market_category)} {name} · {_sig_emoji(sig_type)} {sig_type} · {mode_tag}"
             act = f"Open @ {format_price(entry, dec)} · Now {format_price(cur, dec)}"
+            act_icon = "🎬"
             badge = "ACTIVE"
         return _apply_test_tag(NotificationSpec(
             event_type=et,
@@ -412,9 +444,10 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=0,
             summary_fallback=f"{badge} {sym} {direction} @ {format_price(entry, dec)}",
             created_epoch=created_epoch,
+            action_icon=act_icon,
             action_line=act,
             price_ladder=_build_ladder(entry=entry, stop=init_sl, target=target, rr=rr, dec=dec),
-            footer_bits=[mode_tag, f"⏱️ {utc_str}", ref],
+            footer_bits=[mode_tag, f"🕒 {utc_str}", ref],
             status_badge=badge,
             is_compact_trade=True,
         ), test_tag)
@@ -431,7 +464,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             trade_ref=ref,
             symbol=sym,
             kicker=f"AMTS v6 · {ref}",
-            headline=f"{dir_dot} {sym} {direction} · {r_now:+.2f}R",
+            headline=f"🧭 {sym} {direction} · {r_now:+.2f}R",
             subheadline=f"{mode_tag} · {str(p.get('duration') or '')}",
             tone=tone,
             color_hex=ch,
@@ -441,8 +474,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             summary_fallback=f"{sym} {direction} {r_now:+.2f}R @ {format_price(cur, dec)}",
             created_epoch=created_epoch,
             transition_line=f"NOW {format_price(cur, dec)} · SL {format_price(cur_sl, dec)}",
+            action_icon="⛰️",
             action_line=f"Peak {mfe:+.2f}R · Active",
-            footer_bits=[f"⏱️ {utc_str}", ref],
+            footer_bits=[f"🕒 {utc_str}", ref],
             status_badge=f"{r_now:+.2f}R",
             is_compact_trade=True,
         ), test_tag)
@@ -466,8 +500,8 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             trade_ref=ref,
             symbol=sym,
             kicker=f"AMTS v6 · {ref}",
-            headline=f"🛡️ BREAKEVEN · {sym} {direction}",
-            slack_headline=f"🛡️ BREAKEVEN SECURED · {sym} {direction}",
+            headline=f"🔐 BREAKEVEN · {sym} {direction}",
+            slack_headline=f"🔐 BREAKEVEN SECURED · {sym} {direction}",
             subheadline=f"Move SL to +{be_off:.2f}R",
             tone="protected",
             color_hex=ch,
@@ -477,8 +511,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             summary_fallback=f"BE {sym} {direction} SL {format_price(init_sl, dec)} -> {format_price(new_sl, dec)} ({be_off:+.2f}R)",
             created_epoch=created_epoch,
             transition_line=f"SL {format_price(init_sl, dec)} ➜ {format_price(new_sl, dec)} ({be_off:+.2f}R)",
+            action_icon="🔓",
             action_line=act,
-            footer_bits=[mode_tag, f"⏱️ {utc_str}", ref],
+            footer_bits=[mode_tag, f"🕒 {utc_str}", ref],
             status_badge="BE LOCK",
             is_compact_trade=True,
         ), test_tag)
@@ -498,14 +533,16 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         tone = "warning" if is_step1 else "protected"
         ch, ci = _tone_colors(tone)
         if is_step1:
-            headline = f"🛡️ RISK CUT · {sym} {direction}"
-            slack_hl = f"🛡️ STOP TIGHTENED · {sym} {direction}"
+            headline = f"✂️ RISK CUT · {sym} {direction}"
+            slack_hl = f"✂️ STOP TIGHTENED · {sym} {direction}"
             sub = f"Step-1 Cut · {locked_r:+.2f}R"
+            act_icon = "🛡️"
             stage_i = 1
         else:
             headline = f"📐 TRAIL SL · {sym} {direction}"
             slack_hl = f"📐 TRAILING STOP MOVED · {sym} {direction}"
             sub = f"{trail_short} · {locked_r:+.2f}R locked"
+            act_icon = "🛰️"
             stage_i = 3
         return _apply_test_tag(NotificationSpec(
             event_type=et,
@@ -523,8 +560,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             summary_fallback=f"SL {sym} {direction}: {format_price(old_sl, dec)} -> {format_price(new_sl, dec)} ({locked_r:+.2f}R)",
             created_epoch=created_epoch,
             transition_line=f"SL {format_price(old_sl, dec)} ➜ {format_price(new_sl, dec)} ({locked_r:+.2f}R)",
+            action_icon=act_icon,
             action_line=f"Now {format_price(cur, dec)} ({r_now:+.2f}R) · {trail_short}",
-            footer_bits=[mode_tag, f"⏱️ {utc_str}", ref],
+            footer_bits=[mode_tag, f"🕒 {utc_str}", ref],
             status_badge=f"{locked_r:+.2f}R",
             is_compact_trade=True,
         ), test_tag)
@@ -543,7 +581,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             trade_ref=ref,
             symbol=sym,
             kicker=f"AMTS v6 · {ref}",
-            headline=f"🚀 PARTIAL {partial_pct:.0f}% · {sym} {direction}",
+            headline=f"💰 PARTIAL {partial_pct:.0f}% · {sym} {direction}",
             slack_headline=f"💰 PARTIAL TAKEN · {sym} {direction}",
             subheadline=f"+{banked_r:.2f}R banked @ {r_now:+.2f}R",
             tone="profit",
@@ -554,8 +592,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             summary_fallback=f"PARTIAL {partial_pct:.0f}% {sym} {direction} @ {format_price(cur, dec)} (+{banked_r:.2f}R)",
             created_epoch=created_epoch,
             transition_line=f"BANK {partial_pct:.0f}% @ {format_price(cur, dec)} (+{banked_r:.2f}R)",
+            action_icon="🏃",
             action_line=f"{rem_pct:.0f}% Runner · SL {format_price(cur_sl, dec)} · {trail_short}",
-            footer_bits=[mode_tag, f"⏱️ {utc_str}", ref],
+            footer_bits=[mode_tag, f"🕒 {utc_str}", ref],
             status_badge=f"+{banked_r:.2f}R",
             is_compact_trade=True,
         ), test_tag)
@@ -572,7 +611,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             symbol=sym,
             kicker=f"AMTS v6 · {ref}",
             headline=f"🚀 RUNNER · {sym} {direction} · {r_now:+.2f}R",
-            slack_headline=f"⚡ PROFIT LOCKED · RUNNER · {sym} {direction}",
+            slack_headline=f"🚀 PROFIT LOCKED · RUNNER · {sym} {direction}",
             subheadline=f"{rem_pct:.0f}% active · Floor locked",
             tone="profit",
             color_hex=ch,
@@ -582,8 +621,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             summary_fallback=f"RUNNER {sym} {direction} {r_now:+.2f}R · SL {format_price(cur_sl, dec)}",
             created_epoch=created_epoch,
             transition_line=f"NOW {format_price(cur, dec)} · LOCK SL {format_price(cur_sl, dec)}",
+            action_icon="🌊",
             action_line=f"{rem_pct:.0f}% riding trend",
-            footer_bits=[mode_tag, f"⏱️ {utc_str}", ref],
+            footer_bits=[mode_tag, f"🕒 {utc_str}", ref],
             status_badge=f"{r_now:+.2f}R",
             is_compact_trade=True,
         ), test_tag)
@@ -601,24 +641,24 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         banked_r = _safe_float(p.get("banked_r"))
         if is_tp:
             headline = f"🏆 TP HIT · {sym} {direction} · {r_val:+.2f}R"
-            slack_hl = headline
+            slack_hl = f"🏆 WIN · TP HIT · {sym} {direction} · {r_val:+.2f}R"
             icon = "verified"
         elif r_val > 0.01:
-            headline = f"🟢 WIN · {sym} {direction} · {r_val:+.2f}R"
-            slack_hl = f"🏁 WIN · {sym} {direction} · {r_val:+.2f}R"
+            headline = f"👑 WIN · {sym} {direction} · {r_val:+.2f}R"
+            slack_hl = f"👑 WIN · {sym} {direction} · {r_val:+.2f}R"
             icon = "check_circle"
         elif abs(r_val) <= 0.01:
             headline = f"⚖️ SCRATCH · {sym} {direction} · {r_val:+.2f}R"
             slack_hl = headline
             icon = "check_circle"
         else:
-            headline = f"🔴 SL HIT · {sym} {direction} · {r_val:+.2f}R"
-            slack_hl = f"🛑 LOSS CAPPED · {sym} {direction} · {r_val:+.2f}R"
+            headline = f"🟥 SL HIT · {sym} {direction} · {r_val:+.2f}R"
+            slack_hl = f"🟥 LOSS CAPPED · {sym} {direction} · {r_val:+.2f}R"
             icon = "cancel"
         act_bits = [exit_reason]
         if abs(banked_r) > 0.001:
             act_bits.append(f"Banked {banked_r:+.2f}R")
-        act_bits.append(f"⏱️ {dur}")
+        act_bits.append(f"⏳ {dur}")
         return _apply_test_tag(NotificationSpec(
             event_type=et,
             trade_ref=ref,
@@ -635,8 +675,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             summary_fallback=f"{outcome} {sym} {direction} {r_val:+.2f}R ({exit_reason}, {dur})",
             created_epoch=created_epoch,
             transition_line=f"{format_price(entry, dec)} ➜ {format_price(exit_px, dec)} ({_delta_pct(exit_px, entry)})",
+            action_icon="🏁",
             action_line=" · ".join(act_bits),
-            footer_bits=[mode_tag, f"⏱️ {utc_str}", ref],
+            footer_bits=[mode_tag, f"🕒 {utc_str}", ref],
             status_badge=f"{r_val:+.2f}R",
             is_compact_trade=True,
         ), test_tag)
@@ -649,7 +690,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             trade_ref=ref,
             symbol=sym,
             kicker=f"AMTS v6 · {ref}",
-            headline=f"⊘ CANCELLED · {sym} {direction}",
+            headline=f"💨 CANCELLED · {sym} {direction}",
             subheadline="No position opened",
             tone="warning",
             color_hex=ch,
@@ -658,8 +699,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=None,
             summary_fallback=f"CANCELLED {sym} {direction}: {reason}",
             created_epoch=created_epoch,
+            action_icon="🔎",
             action_line=reason,
-            footer_bits=[f"⏱️ {utc_str}", ref],
+            footer_bits=[f"🕒 {utc_str}", ref],
             status_badge="CANCELLED",
             is_compact_trade=True,
         ), test_tag)
@@ -672,7 +714,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             trade_ref=ref,
             symbol=sym,
             kicker=f"AMTS v6 · {ref}",
-            headline=f"✕ REJECTED · {sym} {direction}",
+            headline=f"🚨 REJECTED · {sym} {direction}",
             subheadline="No position opened",
             tone="critical",
             color_hex=ch,
@@ -681,8 +723,9 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             lifecycle_stage_index=None,
             summary_fallback=f"REJECTED {sym} {direction}: {reason}",
             created_epoch=created_epoch,
+            action_icon="🧯",
             action_line=reason,
-            footer_bits=[f"⏱️ {utc_str}", ref],
+            footer_bits=[f"🕒 {utc_str}", ref],
             status_badge="FAILED",
             is_compact_trade=True,
         ), test_tag)
@@ -701,8 +744,8 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             event_type=et,
             trade_ref=ref,
             kicker="AMTS v6 · REGIME",
-            headline=f"📊 REGIME · {total} MARKETS",
-            subheadline=f"🟢 {bulls} · 🔴 {bears} · ⚡ {trending} Trending",
+            headline=f"🌐 REGIME · {total} MARKETS",
+            subheadline=f"❇️ {bulls} · 🔻 {bears} · 🔥 {trending} Trending",
             tone="neutral",
             color_hex=ch,
             color_int=ci,
@@ -712,7 +755,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             created_epoch=created_epoch,
             table_headers=("Category", "Bias", "Trend"),
             table_rows=rows,
-            footer_bits=[f"⏱️ {utc_str}"],
+            footer_bits=[f"🕒 {utc_str}"],
         )
 
     if et == NotificationEventType.DAILY_RECAP:
@@ -723,7 +766,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             event_type=et,
             trade_ref=ref,
             kicker="AMTS v6 · DAILY",
-            headline=f"📊 DAILY RECAP · {net_r:+.2f}R",
+            headline=f"🧾 DAILY RECAP · {net_r:+.2f}R",
             subheadline=f"WR {_safe_float(p.get('win_rate')):.1f}% · PF {_safe_float(p.get('profit_factor')):.2f} · {int(p.get('closed_count', 0))} Closed",
             tone=tone,
             color_hex=ch,
@@ -738,7 +781,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
                 MetricItem("Top", str(p.get("top_market", "NONE"))),
                 MetricItem("Setup", str(p.get("best_setup", "N/A"))),
             ],
-            footer_bits=[f"⏱️ {utc_str}", str(p.get("system_status", "OK"))],
+            footer_bits=[f"🕒 {utc_str}", str(p.get("system_status", "OK"))],
         )
 
     if et == NotificationEventType.PORTFOLIO_SUMMARY:
@@ -748,7 +791,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
             event_type=et,
             trade_ref=ref,
             kicker="AMTS v6 · PORTFOLIO",
-            headline=f"📊 PORTFOLIO · {int(p.get('open_count', 0))} OPEN",
+            headline=f"💼 PORTFOLIO · {int(p.get('open_count', 0))} OPEN",
             subheadline=f"{int(p.get('closed_count', 0))} Closed · WR {_safe_float(p.get('win_rate')):.1f}% · Avg {avg_r:+.2f}R",
             tone="neutral",
             color_hex=ch,
@@ -761,7 +804,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
                 MetricItem("PF", f"{_safe_float(p.get('profit_factor')):.2f}"),
                 MetricItem("Symbols", f"{int(p.get('symbols_monitored', 0))}"),
             ],
-            footer_bits=[f"⏱️ {utc_str}"],
+            footer_bits=[f"🕒 {utc_str}"],
         )
 
     sev_tone: Tone = "critical" if int(event.priority) >= 40 else "warning"
@@ -773,7 +816,7 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         event_type=et,
         trade_ref=ref,
         kicker=f"AMTS v6 · {event.priority.label}",
-        headline=f"⚠️ {title}",
+        headline=f"{'🆘' if sev_tone == 'critical' else '🛠️'} {title}",
         subheadline=comp,
         tone=sev_tone,
         color_hex=ch,
@@ -782,7 +825,8 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
         lifecycle_stage_index=None,
         summary_fallback=f"[{event.priority.label}] {comp}: {title}",
         created_epoch=created_epoch,
+        action_icon="🔎",
         action_line=msg[:160],
-        footer_bits=[f"⏱️ {utc_str}", ref],
+        footer_bits=[f"🕒 {utc_str}", ref],
         is_compact_trade=True,
     )

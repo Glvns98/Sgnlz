@@ -70,7 +70,7 @@ def test_native_formatters_and_sanitization() -> None:
     assert "BUY" in embed["title"]
     assert embed["color"] == 0x00D26A
     field_names = [f["name"] for f in embed["fields"]]
-    assert field_names == ["📍 ENTRY", "🛡️ STOP", "🎯 TARGET"]
+    assert field_names == ["📌 ENTRY", "🛑 STOP", "💎 TARGET"]
 
     # Slack Block Kit — ultra-compact 3 blocks total + rich_text_quote Devvit parity
     s_text, s_blocks, s_color = format_slack_payload(evt)
@@ -442,6 +442,8 @@ def test_profit_scaling_lifecycle_cards_and_sanitization() -> None:
     assert "Step Trail" in str(format_discord_payload(events[4])[1]["embeds"][0])
     assert "STACK #2/2" in format_discord_payload(events[5])[1]["embeds"][0]["title"]
     assert "Trail Stop Hit" in str(format_discord_payload(events[6])[1]["embeds"][0])
+    titles = [format_discord_payload(ev)[1]["embeds"][0]["title"] for ev in events]
+    assert len({t.split()[0] for t in titles}) == 7
     # Verify Slack emits 3-block rich_text_quote + 🏷️ CRASH1000 so my-reddit-app parses it natively
     _, s_sig_blocks, _ = format_slack_payload(events[0])
     assert s_sig_blocks[0]["type"] == "header"
