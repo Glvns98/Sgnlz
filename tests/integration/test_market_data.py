@@ -163,3 +163,90 @@ async def test_mock_deriv_ws_discovery_streaming_and_error_isolation(start_app) 
             await task
         except asyncio.CancelledError:
             pass
+
+
+async def test_shard_retries_unsubscribed_symbol_and_rediscovery_adds_newly_opened(start_app) -> None:
+    """Verify missing-symbol resubscribe recovery and periodic re-discovery of newly opened symbols."""
+    base_epoch = 1704067200
+    sym_a_attempts = 0
+    expose_sym_c = False
+
+    async def ws_handler(request: web.Request) -> web.WebSocketResponse:
+        nonlocal sym_a_attempts
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        async for msg in ws:
+            data = json.loads(msg.data)
+            req_id = data.get("req_id")
+            if data.get("active_symbols") == "brief":
+                syms = [
+                    {"underlying_symbol": "SYM_A", "underlying_symbol_name": "Symbol A", "market": "synthetic_index", "submarket": "random_index", "pip_size": 0.01, "exchange_is_open": 1},
+                    {"underlying_symbol": "SYM_B", "underlying_symbol_name": "Symbol B", "market": "synthetic_index", "submarket": "random_index", "pip_size": 0.01, "exchange_is_open": 1},
+                ]
+                if expose_sym_c:
+                    syms.append(
+                        {"underlying_symbol": "SYM_C", "underlying_symbol_name": "Symbol C", "market": "forex", "submarket": "major_pairs", "pip_size": 0.0001, "exchange_is_open": 1}
+                    )
+                await ws.send_json({"req_id": req_id, "active_symbols": syms})
+            elif "ticks_history" in data:
+                sym = data["ticks_history"]
+                if sym == "SYM_A":
+                    sym_a_attempts += 1
+                    if sym_a_attempts == 1:
+                        await ws.send_json({"req_id": req_id, "error": {"message": "Temporary feed error"}})
+                        continue
+                candles = [
+                    {
+                        "epoch": base_epoch + i * 300,
+                        "open": 100.0 + i,
+                        "high": 101.5 + i,
+                        "low": 99.5 + i,
+                        "close": 101.0 + i,
+                    }
+                    for i in range(25)
+                ]
+                await ws.send_json({"req_id": req_id, "candles": candles})
+            elif data.get("ping") == 1:
+                await ws.send_json({"pong": 1})
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/ws", ws_handler)
+    server = await start_app(app)
+    ws_url = f"{server.ws_url}/ws"
+
+    cfg = DerivSettings(
+        ws_public_url=ws_url,
+        ws_pool_size=2,
+        history_bars=25,
+        subscribe_global_pace_sec=0.01,
+        resubscribe_interval_sec=1.0,
+        rediscovery_interval_sec=60.0,
+        ping_interval_sec=5.0,
+    )
+    pool = DerivMarketDataPool(cfg, PresetRegistry())
+    task = asyncio.create_task(pool.run_forever())
+    try:
+        # Wait until _resubscribe_missing_loop retries SYM_A and both subscribe
+        for _ in range(60):
+            if pool.health_dict()["symbols_subscribed"] == 2:
+                break
+            await asyncio.sleep(0.1)
+        assert sym_a_attempts >= 2
+        assert pool.health_dict()["symbols_subscribed"] == 2
+
+        # Expose a newly opened market symbol and trigger _rediscovery_once()
+        expose_sym_c = True
+        added = await pool._rediscovery_once()
+        assert added == 1
+        h = pool.health_dict()
+        assert h["symbols_discovered"] == 3
+        assert h["symbols_subscribed"] == 3
+        assert h["mode_label"] == "DERIV_LIVE_3"
+    finally:
+        pool.stop()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass

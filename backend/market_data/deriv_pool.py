@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -38,6 +39,7 @@ class DerivShardWorker:
         self._pending_rpc: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._req_id: int = shard_id * 100_000 + 1
         self._seeding_symbols: set[str] = set()
+        self._subscribed_symbols: set[str] = set()
         self._early_ohlc_buffer: dict[str, list[dict[str, Any]]] = {}
         self.connected: bool = False
         self.subscribed_count: int = 0
@@ -82,14 +84,16 @@ class DerivShardWorker:
                     ) as ws:
                         self._ws = ws
                         self.connected = True
+                        self._subscribed_symbols.clear()
                         self.subscribed_count = 0
                         self.last_message_ts = time.time()
                         backoff = self.cfg.reconnect_base_sec
 
                         reader_task = asyncio.create_task(self._reader_loop(ws))
                         ping_task = asyncio.create_task(self._ping_loop(ws))
+                        resub_task = asyncio.create_task(self._resubscribe_missing_loop(ws))
                         try:
-                            for sym in self.symbols:
+                            for sym in list(self.symbols):
                                 if self.pool.stop_flag or ws.closed:
                                     break
                                 await self._subscribe_symbol(sym)
@@ -101,9 +105,10 @@ class DerivShardWorker:
                             )
                             await reader_task
                         finally:
+                            resub_task.cancel()
                             ping_task.cancel()
                             reader_task.cancel()
-                            await asyncio.gather(ping_task, reader_task, return_exceptions=True)
+                            await asyncio.gather(resub_task, ping_task, reader_task, return_exceptions=True)
                             for fut in list(self._pending_rpc.values()):
                                 if not fut.done():
                                     fut.set_exception(ConnectionError(f"Shard #{self.shard_id} disconnected"))
@@ -154,7 +159,7 @@ class DerivShardWorker:
                 timeout=15.0,
             )
             if "error" in resp:
-                logger.debug("[Shard #%d] Skip %s: %s", self.shard_id, symbol, resp["error"].get("message"))
+                logger.warning("[Shard #%d] Skip %s: %s", self.shard_id, symbol, resp["error"].get("message"))
                 return
             raw_candles = resp.get("candles", [])
             if not isinstance(raw_candles, list) or len(raw_candles) < 5:
@@ -176,7 +181,8 @@ class DerivShardWorker:
                             await self.pool._dispatch_closed(symbol, bar, snap)
                 if builder.last_price is not None:
                     self.pool.latest_prices[symbol] = builder.last_price
-                self.subscribed_count += 1
+                self._subscribed_symbols.add(symbol)
+                self.subscribed_count = len(self._subscribed_symbols)
         except Exception as exc:
             logger.debug("[Shard #%d] Subscribe error on %s: %s", self.shard_id, symbol, exc)
         finally:
@@ -184,6 +190,25 @@ class DerivShardWorker:
             buffered = self._early_ohlc_buffer.pop(symbol, [])
             for item in buffered:
                 await self.pool.process_ohlc_message(item)
+
+    async def _resubscribe_missing_loop(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Periodically retry any assigned symbols that missed initial history/subscription."""
+        interval = max(1.0, float(self.cfg.resubscribe_interval_sec))
+        while not self.pool.stop_flag and not ws.closed:
+            await asyncio.sleep(interval)
+            missing = [s for s in list(self.symbols) if s not in self._subscribed_symbols]
+            if not missing:
+                continue
+            for sym in missing:
+                if self.pool.stop_flag or ws.closed:
+                    break
+                await self._subscribe_symbol(sym)
+            logger.info(
+                "[Shard #%d] Re-subscribe sweep complete (%d/%d active)",
+                self.shard_id,
+                self.subscribed_count,
+                len(self.symbols),
+            )
 
     async def _ping_loop(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         while not self.pool.stop_flag and not ws.closed:
@@ -371,6 +396,61 @@ class DerivMarketDataPool:
             logger.error("[%s] Isolated market-data error: %s", sym, exc)
             self._emit_system_event("ERROR", "market_data", f"Isolated error on {sym}", {"error": str(exc)[:200]})
 
+    async def _rediscovery_once(
+        self,
+        *,
+        on_discovered: Callable[[list[InstrumentMeta]], None] | None = None,
+    ) -> int:
+        """Discover newly opened Deriv symbols (e.g. Forex/Metals after weekend) and subscribe live."""
+        metas = await discover_deriv_symbols(
+            self.cfg.ws_public_url,
+            self.presets,
+            max_symbols=self.cfg.max_symbols,
+            custom_symbols=self.cfg.custom_symbols,
+        )
+        remaining_slots = max(0, self.cfg.max_symbols - len(self.instruments))
+        new_metas = [m for m in metas if m.symbol not in self.instruments][:remaining_slots]
+        if not new_metas:
+            return 0
+        self.register_instruments(new_metas)
+        if on_discovered:
+            on_discovered(new_metas)
+        if self.shards:
+            for meta in new_metas:
+                target = min(self.shards, key=lambda sh: len(sh.symbols))
+                target.symbols.append(meta.symbol)
+                if target.connected:
+                    await target._subscribe_symbol(meta.symbol)
+        self.mode_label = f"DERIV_LIVE_{len(self.instruments)}"
+        self._emit_system_event(
+            "INFO",
+            "deriv_discovery",
+            f"Re-discovered {len(new_metas)} newly opened Deriv symbols (total={len(self.instruments)})",
+        )
+        logger.info(
+            "Re-discovered %d newly opened Deriv symbols (total=%d)",
+            len(new_metas),
+            len(self.instruments),
+        )
+        return len(new_metas)
+
+    async def _rediscovery_loop(
+        self,
+        *,
+        on_discovered: Callable[[list[InstrumentMeta]], None] | None = None,
+    ) -> None:
+        interval = max(5.0, float(self.cfg.rediscovery_interval_sec))
+        while not self.stop_flag:
+            await asyncio.sleep(interval)
+            if self.stop_flag:
+                break
+            try:
+                await self._rediscovery_once(on_discovered=on_discovered)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Periodic Deriv re-discovery skipped: %s", exc)
+
     async def _watchdog_loop(self) -> None:
         """Detect stale shards whose WebSocket stopped delivering messages."""
         while not self.stop_flag:
@@ -434,7 +514,8 @@ class DerivMarketDataPool:
         if self.stop_flag or not symbols:
             return
 
-        n_shards = max(1, min(self.cfg.ws_pool_size, len(symbols)))
+        min_shards_for_cap = max(1, math.ceil(len(symbols) / 22))
+        n_shards = max(1, min(max(self.cfg.ws_pool_size, min_shards_for_cap), len(symbols)))
         buckets: list[list[str]] = [[] for _ in range(n_shards)]
         for idx, sym in enumerate(symbols):
             buckets[idx % n_shards].append(sym)
@@ -446,6 +527,12 @@ class DerivMarketDataPool:
             for w in self.shards
         ]
         tasks.append(asyncio.create_task(self._watchdog_loop(), name="DerivWatchdog"))
+        tasks.append(
+            asyncio.create_task(
+                self._rediscovery_loop(on_discovered=on_discovered),
+                name="DerivRediscovery",
+            )
+        )
         try:
             await asyncio.gather(*tasks)
         finally:
