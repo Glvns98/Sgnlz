@@ -1,6 +1,6 @@
 {
   "broadcast": {
-    "test_tag": "[TEST / PRE-DEPLOY VERIFICATION]",
+    "test_tag": "[TEST]",
     "offline_payload_validation": [
       {
         "stage": "1. New Signal Alert",
@@ -11,28 +11,28 @@
       },
       {
         "stage": "2a. 2-Step Risk Reduction",
-        "discord": true,
+        "discord": false,
         "slack": true,
         "gchat": true,
         "reddit": true
       },
       {
         "stage": "2b. Breakeven Lock",
-        "discord": true,
+        "discord": false,
         "slack": true,
         "gchat": true,
         "reddit": true
       },
       {
         "stage": "3. Partial Profit Scaling",
-        "discord": true,
+        "discord": false,
         "slack": true,
         "gchat": true,
         "reddit": true
       },
       {
         "stage": "4. Dynamic Trailing Stop",
-        "discord": true,
+        "discord": false,
         "slack": true,
         "gchat": true,
         "reddit": true
@@ -46,7 +46,7 @@
       },
       {
         "stage": "6. Position Closed / Summary",
-        "discord": true,
+        "discord": false,
         "slack": true,
         "gchat": true,
         "reddit": true
@@ -118,8 +118,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "C0CJWBE5E2Z",
-          "message_id": "1797954076.009449",
-          "thread_id": "1797954076.009449",
+          "message_id": "1797955475.583719",
+          "thread_id": "1797955475.583719",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -129,8 +129,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "C0CJWBE5E2Z",
-          "message_id": "1797954080.416779",
-          "thread_id": "1797954076.009449",
+          "message_id": "1797955480.361089",
+          "thread_id": "1797955475.583719",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -140,8 +140,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "C0CJWBE5E2Z",
-          "message_id": "1797954082.344509",
-          "thread_id": "1797954076.009449",
+          "message_id": "1797955483.048039",
+          "thread_id": "1797955475.583719",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -151,8 +151,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "C0CJWBE5E2Z",
-          "message_id": "1797954085.618519",
-          "thread_id": "1797954076.009449",
+          "message_id": "1797955485.103809",
+          "thread_id": "1797955475.583719",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -162,8 +162,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "C0CJWBE5E2Z",
-          "message_id": "1797954087.658419",
-          "thread_id": "1797954076.009449",
+          "message_id": "1797955487.287019",
+          "thread_id": "1797955475.583719",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -173,8 +173,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "C0CJWBE5E2Z",
-          "message_id": "1797954089.818179",
-          "thread_id": "1797954076.009449",
+          "message_id": "1797955489.122189",
+          "thread_id": "1797955475.583719",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -184,8 +184,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "C0CJWBE5E2Z",
-          "message_id": "1797954091.843699",
-          "thread_id": "1797954076.009449",
+          "message_id": "1797955490.920349",
+          "thread_id": "1797955475.583719",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -197,8 +197,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "spaces/AAQAq8qjmNw",
-          "message_id": "spaces/AAQAq8qjmNw/messages/2xy_AsoyiP4.TfcAb2Mk6us",
-          "thread_id": "spaces/AAQAq8qjmNw/threads/2xy_AsoyiP4",
+          "message_id": "spaces/AAQAq8qjmNw/messages/J3_HXtlYb9Q.G2zN9QRB2rA",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/J3_HXtlYb9Q",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -208,8 +208,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "spaces/AAQAq8qjmNw",
-          "message_id": "spaces/AAQAq8qjmNw/messages/2xy_AsoyiP4.M7CCvECqdhM",
-          "thread_id": "spaces/AAQAq8qjmNw/threads/2xy_AsoyiP4",
+          "message_id": "spaces/AAQAq8qjmNw/messages/J3_HXtlYb9Q.yn9vOWRhhBA",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/J3_HXtlYb9Q",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -219,8 +219,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "spaces/AAQAq8qjmNw",
-          "message_id": "spaces/AAQAq8qjmNw/messages/2xy_AsoyiP4.Sxuz-hvenFs",
-          "thread_id": "spaces/AAQAq8qjmNw/threads/2xy_AsoyiP4",
+          "message_id": "spaces/AAQAq8qjmNw/messages/J3_HXtlYb9Q.icVf6m2shw8",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/J3_HXtlYb9Q",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -230,8 +230,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "spaces/AAQAq8qjmNw",
-          "message_id": "spaces/AAQAq8qjmNw/messages/2xy_AsoyiP4.e5VNpS_MKDY",
-          "thread_id": "spaces/AAQAq8qjmNw/threads/2xy_AsoyiP4",
+          "message_id": "spaces/AAQAq8qjmNw/messages/J3_HXtlYb9Q.Ou25SFbjuz4",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/J3_HXtlYb9Q",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -241,8 +241,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "spaces/AAQAq8qjmNw",
-          "message_id": "spaces/AAQAq8qjmNw/messages/2xy_AsoyiP4.QaHsB5Wo6N8",
-          "thread_id": "spaces/AAQAq8qjmNw/threads/2xy_AsoyiP4",
+          "message_id": "spaces/AAQAq8qjmNw/messages/J3_HXtlYb9Q.RhdDG38OH84",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/J3_HXtlYb9Q",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -252,8 +252,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "spaces/AAQAq8qjmNw",
-          "message_id": "spaces/AAQAq8qjmNw/messages/2xy_AsoyiP4.lwNVAB81vbQ",
-          "thread_id": "spaces/AAQAq8qjmNw/threads/2xy_AsoyiP4",
+          "message_id": "spaces/AAQAq8qjmNw/messages/J3_HXtlYb9Q.3tYT10hryCQ",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/J3_HXtlYb9Q",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -263,8 +263,8 @@
           "ok": true,
           "status_code": 200,
           "channel": "spaces/AAQAq8qjmNw",
-          "message_id": "spaces/AAQAq8qjmNw/messages/2xy_AsoyiP4.r-K5Idux3Xs",
-          "thread_id": "spaces/AAQAq8qjmNw/threads/2xy_AsoyiP4",
+          "message_id": "spaces/AAQAq8qjmNw/messages/J3_HXtlYb9Q.OwWtULJ4zZc",
+          "thread_id": "spaces/AAQAq8qjmNw/threads/J3_HXtlYb9Q",
           "outbox_path": "",
           "error": "",
           "note": ""
@@ -278,7 +278,7 @@
           "channel": "local_outbox",
           "message_id": "",
           "thread_id": "",
-          "outbox_path": "outbox\\reddit\\verify-375155ee\\1797954068_new_signal.md",
+          "outbox_path": "outbox\\reddit\\verify-e44a0276\\1797955467_new_signal.md",
           "error": "",
           "note": "local_outbox (live subreddit OAuth unconfigured)"
         },
@@ -289,7 +289,7 @@
           "channel": "local_outbox",
           "message_id": "",
           "thread_id": "",
-          "outbox_path": "outbox\\reddit\\pos1-381f786d\\1797954069_stop_updated.md",
+          "outbox_path": "outbox\\reddit\\pos1-9d356903\\1797955468_stop_updated.md",
           "error": "",
           "note": "local_outbox (live subreddit OAuth unconfigured)"
         },
@@ -300,7 +300,7 @@
           "channel": "local_outbox",
           "message_id": "",
           "thread_id": "",
-          "outbox_path": "outbox\\reddit\\pos1-381f786d\\1797954070_breakeven_reached.md",
+          "outbox_path": "outbox\\reddit\\pos1-9d356903\\1797955469_breakeven_reached.md",
           "error": "",
           "note": "local_outbox (live subreddit OAuth unconfigured)"
         },
@@ -311,7 +311,7 @@
           "channel": "local_outbox",
           "message_id": "",
           "thread_id": "",
-          "outbox_path": "outbox\\reddit\\pos1-381f786d\\1797954071_partial_profit.md",
+          "outbox_path": "outbox\\reddit\\pos1-9d356903\\1797955470_partial_profit.md",
           "error": "",
           "note": "local_outbox (live subreddit OAuth unconfigured)"
         },
@@ -322,7 +322,7 @@
           "channel": "local_outbox",
           "message_id": "",
           "thread_id": "",
-          "outbox_path": "outbox\\reddit\\pos1-381f786d\\1797954072_stop_updated.md",
+          "outbox_path": "outbox\\reddit\\pos1-9d356903\\1797955471_stop_updated.md",
           "error": "",
           "note": "local_outbox (live subreddit OAuth unconfigured)"
         },
@@ -333,7 +333,7 @@
           "channel": "local_outbox",
           "message_id": "",
           "thread_id": "",
-          "outbox_path": "outbox\\reddit\\pos2-7a596a30\\1797954073_position_active.md",
+          "outbox_path": "outbox\\reddit\\pos2-ab9e80ac\\1797955472_position_active.md",
           "error": "",
           "note": "local_outbox (live subreddit OAuth unconfigured)"
         },
@@ -344,7 +344,7 @@
           "channel": "local_outbox",
           "message_id": "",
           "thread_id": "",
-          "outbox_path": "outbox\\reddit\\pos1-381f786d\\1797954074_position_closed.md",
+          "outbox_path": "outbox\\reddit\\pos1-9d356903\\1797955473_position_closed.md",
           "error": "",
           "note": "local_outbox (live subreddit OAuth unconfigured)"
         }

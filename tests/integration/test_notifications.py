@@ -62,34 +62,34 @@ def _sample_signal_event(dedupe: str = "sig:1") -> NotificationEvent:
 def test_native_formatters_and_sanitization() -> None:
     evt = _sample_signal_event()
 
-    # Discord embed
+    # Discord embed — ultra-compact single horizontal 3-field row (ENTRY | STOP | TARGET)
     thread_title, d_payload = format_discord_payload(evt)
     assert "frxXAUUSD" in thread_title
     embed = d_payload["embeds"][0]
     assert "FRXXAUUSD" in embed["title"]
     assert "BUY" in embed["title"]
-    assert "ENTRY" in embed["description"] and "TARGET" in embed["description"] and "STOP" in embed["description"]
+    assert embed["color"] == 0x00D26A
     field_names = [f["name"] for f in embed["fields"]]
-    assert {"R:R", "HTF Anchor", "Regime"} <= set(field_names)
-    assert "**Action:**" in embed["description"]
+    assert field_names == ["📍 ENTRY", "🛡️ STOP", "🎯 TARGET"]
 
-    # Slack Block Kit (single-asterisk mrkdwn ONLY, native rich_text_quote ladder + 🏷️ symbol)
+    # Slack Block Kit — ultra-compact 3 blocks total + rich_text_quote Devvit parity
     s_text, s_blocks, s_color = format_slack_payload(evt)
     assert "FRXXAUUSD" in s_text
+    assert len(s_blocks) == 3
     assert s_blocks[0]["type"] == "header"
-    assert "🏷️ FRXXAUUSD" in s_blocks[1]["elements"][0]["text"]
-    assert any(b.get("type") == "rich_text" for b in s_blocks)
-    assert s_color == "#10B981"
+    assert s_blocks[1]["type"] == "rich_text"
+    assert "🏷️ FRXXAUUSD" in s_blocks[2]["elements"][0]["text"]
+    assert s_color == "#00D26A"
     for blk in s_blocks:
         if blk.get("type") == "section" and "text" in blk:
             assert "**" not in blk["text"]["text"]
 
-    # Google Chat Cards v2 (materialIcon + 2-column layout + recursive 100-widget cap)
+    # Google Chat Cards v2 — single ultra-compact section + recursive 100-widget cap
     g_text, g_cards = format_gchat_payload(evt)
     assert "FRXXAUUSD" in g_text
     assert g_cards[0]["cardId"].startswith("amts-")
-    assert "materialIcon" in str(g_cards[0])
-    assert "columns" in str(g_cards[0])
+    assert len(g_cards[0]["card"]["sections"]) == 1
+    assert len(g_cards[0]["card"]["sections"][0]["widgets"]) <= 3
     bloated_nested = [{
         "cardId": "big",
         "card": {
@@ -427,27 +427,27 @@ def test_profit_scaling_lifecycle_cards_and_sanitization() -> None:
     for ev in events:
         _, d_body = format_discord_payload(ev)
         d_emb = d_body["embeds"][0]
-        assert tag in d_emb["author"]["name"]
+        assert "[TEST]" in (d_emb.get("title", "") + d_emb.get("description", "") + d_emb.get("footer", {}).get("text", ""))
         s_text, s_blocks, _ = format_slack_payload(ev)
-        assert tag in s_text and 1 <= len(s_blocks) <= 50
+        assert "[TEST]" in s_text and len(s_blocks) == 3
         g_fb, g_cards = format_gchat_payload(ev)
-        assert tag in g_fb and g_cards
+        assert "[TEST]" in g_fb and len(g_cards[0]["card"]["sections"]) == 1
         r_title, r_body = format_reddit_payload(ev)
-        assert tag in r_body and r_title
+        assert "[TEST]" in r_body and r_title
 
     _, d_sig = format_discord_payload(events[0])
     assert "validated_v3_gross" in str(d_sig)
-    assert "STOP TIGHTENED" in format_discord_payload(events[1])[1]["embeds"][0]["title"]
+    assert "RISK CUT" in format_discord_payload(events[1])[1]["embeds"][0]["title"]
     assert "unlocked" in format_discord_payload(events[2])[1]["embeds"][0]["description"].lower()
     assert "Step Trail" in str(format_discord_payload(events[4])[1]["embeds"][0])
     assert "STACK #2/2" in format_discord_payload(events[5])[1]["embeds"][0]["title"]
     assert "Trail Stop Hit" in str(format_discord_payload(events[6])[1]["embeds"][0])
-    # Verify Slack emits rich_text_quote + 🏷️ CRASH1000 so my-reddit-app parses it natively
+    # Verify Slack emits 3-block rich_text_quote + 🏷️ CRASH1000 so my-reddit-app parses it natively
     _, s_sig_blocks, _ = format_slack_payload(events[0])
     assert s_sig_blocks[0]["type"] == "header"
     assert "(CRASH1000)" in s_sig_blocks[0]["text"]["text"]
-    assert "🏷️ CRASH1000" in s_sig_blocks[1]["elements"][0]["text"]
-    assert any(b.get("type") == "rich_text" for b in s_sig_blocks)
+    assert "🏷️ CRASH1000" in s_sig_blocks[2]["elements"][0]["text"]
+    assert s_sig_blocks[1]["type"] == "rich_text"
 
 
 async def test_slack_routes_to_discovered_market_channel(start_app) -> None:

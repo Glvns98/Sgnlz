@@ -66,20 +66,16 @@ export function signalDtoToParsedPost(sig: SignalDto): ParsedSlackSignal {
     closed: false,
   };
 
-  const title = `${dot} ${sig.direction} · ${sig.name} (${sig.symbol}) · ${card.tf} | ${trig}`.slice(0, 295);
+  const title = `${dot} ${sig.direction} · ${sig.symbol} · ${card.tf} (${trig})`.slice(0, 295);
   const body = [
-    `### ${dot} ${sig.direction} — ${sig.name} (\`${sig.symbol}\`)`,
-    `*PIRATE AMTS v6 · SIGNAL CONFIRMED* · **${trig}** · \`${card.tf}\` · **R:R \`1:${(Math.abs(tp3 - entry) / risk).toFixed(1)}\`**`,
+    `### ${dot} ${sig.direction} · ${sig.symbol} (\`${card.tf}\` · \`${trig}\` · \`1:${(Math.abs(tp3 - entry) / risk).toFixed(1)}R\`)`,
+    `> 🎯 **TP** · \`${fmt(tp3)}\` · \`+${(Math.abs(tp3 - entry) / risk).toFixed(1)}R\`  `,
+    `> 📍 **ENTRY** · \`${fmt(entry)}\`  `,
+    `> 🛡️ **SL** · \`${fmt(sl)}\` · \`-1.0R\``,
     '',
-    `> **Trade Plan**  `,
-    `> 🎯 **TARGET** · \`${fmt(tp3)}\` · \`+${(Math.abs(tp3 - entry) / risk).toFixed(1)}R\`  `,
-    `> 📍 **ENTRY** · \`${fmt(entry)}\` · \`0.0R\`  `,
-    `> 🛑 **STOP** · \`${fmt(sl)}\` · \`-1.0R\``,
-    '',
-    `> **Action:** Execute ${sig.direction} ${trig} @ \`${fmt(entry)}\` · HTF \`${sig.explain?.mtf_explain || 'CONFIRMED'}\` · Regime \`${card.regime}\``,
-    '',
-    `**Stage:** **Signal ◉** ─ Entry ○ ─ BE ○ ─ Partial ○ ─ Trail ○ ─ Close ○  `,
-    `^(Confirmed ${timeUtc} · Reply \`!follow\` for live scaling alerts)`,
+    `⚡ HTF \`${sig.explain?.mtf_explain || 'BULL'}\` · \`${card.regime}\`  `,
+    `**Stage:** **Entry** › BE › Partial › Trail › Exit  `,
+    `^(⏱️ ${timeUtc} · !follow for alerts)`,
   ].join('\n');
 
   const detail: SignalCardDetail = {

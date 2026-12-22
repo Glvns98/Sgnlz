@@ -39,7 +39,7 @@ from backend.notifications.gchat_adapter import GoogleChatAdapter  # noqa: E402
 from backend.notifications.reddit_adapter import RedditAdapter  # noqa: E402
 from backend.notifications.slack_adapter import SlackAdapter  # noqa: E402
 
-TEST_TAG = "[TEST / PRE-DEPLOY VERIFICATION]"
+TEST_TAG = "[TEST]"
 
 
 def _dir_size_bytes(path: Path, *, exclude_dirs: set[str] | None = None) -> int:
@@ -476,7 +476,7 @@ def _validate_offline_payloads(events: list[tuple[str, NotificationEvent]]) -> l
             len(emb.get("title", "")) <= 256
             and len(emb.get("description", "")) <= 4096
             and len(emb.get("fields", [])) <= 25
-            and TEST_TAG in emb.get("author", {}).get("name", "")
+            and TEST_TAG in (emb.get("title", "") + emb.get("description", "") + emb.get("author", {}).get("name", ""))
         )
         s_txt, s_blocks, _ = format_slack_payload(ev)
         s_ok = 1 <= len(s_blocks) <= 50 and TEST_TAG in s_txt

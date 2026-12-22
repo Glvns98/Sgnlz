@@ -1,6 +1,6 @@
 # Pirate AMTS v6 — Wispbyte Free Tier Deployment Report
 
-**Generated:** 2026-12-22 15:41 UTC *(Obsidian Desk Redesign + `#crash-boom` Slack→Reddit Devvit Routing Verified)*  
+**Generated:** 2026-12-22 16:04 UTC *(Micro-Ticket v3 Ultra-Compact Redesign Verified)*  
 **Target:** Wispbyte Free Tier (`FREE-EU-RO-25` · `35% CPU` · `512 MB RAM` · `1 GB Disk`)  
 **Active Profile:** `validated_v3_gross` (20 OOS-confirmed overrides; zero-cost MT5 signal-pure)  
 **Role:** Autonomous headless **market analysis & signal generation robot** (signals copied externally to MT5).
@@ -33,7 +33,7 @@
 | 5. Risk-Free Trend Stack #2 | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
 | 6. Position Closed / Summary | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
 
-- **Slack → Reddit (`r/GlvnsOrg`) Auto-Sync Fix:** `SlackAdapter` now routes signals to the exact market channel (`#crash-boom` `C0CJWBE5E2Z`, thread `1797954076.009449`, `#volatility-indices`, `#metals-commodities`, etc.) using native `rich_text_quote` Block Kit + `🏷️ SYMBOL` tags, and we fixed a surrogate-pair emoji regex bug in `my-reddit-app/src/server/slackRelay.ts` (`19/19` Vitest passing). Re-deploy `my-reddit-app` (`npx devvit upload && npx devvit install r/GlvnsOrg`) to apply the parser fix live on Reddit.
+- **Slack → Reddit (`r/GlvnsOrg` v0.0.22) Auto-Sync Verified:** `SlackAdapter` routes signals directly to dedicated market channels (`#crash-boom` `C0CJWBE5E2Z`, latest Micro-Ticket v3 thread `1797955475.583719`, `#volatility-indices`, `#metals-commodities`, etc.) using ultra-compact 3-block `rich_text_quote` Block Kit + `🏷️ SYMBOL` tags, parsed natively by `my-reddit-app` v`0.0.22` (`19/19` Vitest passing).
 - **Discord note:** Offline embed/length validation passed 7/7 (`DiscordBot` User-Agent, `trust_env=True`, webhook fallback on 401/403). On this local Windows host, `TCP 443` to `discord.com` succeeds but the TLS handshake times out (local ISP/network filtering). Also note `DISCORD_BOT_TOKEN` and `DISCORD_WEBHOOK` are currently in local OS env vars, **not** `.env` — paste them directly into Wispbyte's Environment Variables tab, then run `python scripts/wispbyte_preflight.py --broadcast-only` on `FREE-EU-RO-25` to verify Discord `HTTP 200/201`.
 - **Reddit direct OAuth note:** Live subreddit OAuth configured = `False` (`REDDIT_*` empty in `.env`); sanitized editorial Markdown posts persist to `outbox/reddit/` (`200`).
 

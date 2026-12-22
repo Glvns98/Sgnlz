@@ -1883,7 +1883,7 @@ describe('Pirate AMTS v6 Backend Bridge Adapters', () => {
     expect(parsed.body).toContain('2,648.50');
     expect(parsed.body).toContain('2,644.75');
     expect(parsed.body).toContain('2,656.00');
-    expect(parsed.body).toContain('Action:');
+    expect(parsed.body).toContain('Stage:');
     expect(parsed.card.sym).toBe('frxXAUUSD');
     expect(parsed.card.trigger).toBe('PB');
   });
