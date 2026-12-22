@@ -502,3 +502,58 @@ async def test_slack_routes_to_discovered_market_channel(start_app) -> None:
     finally:
         await ad.close()
 
+
+async def test_startup_verify_broadcast_runs_once_and_maps_discord_aliases(tmp_path: Path) -> None:
+    from backend.application.runtime import PirateRuntime
+    from backend.config.settings import AppSettings, StorageSettings
+
+    cfg = NotificationSettings(
+        discord_enabled=True,
+        discord_bot_token="fake_bot",
+        discord_default_channel_id="CH_LIVE",
+        discord_channel_map={
+            "live-feed": "CH_LIVE",
+            "crash-indices": "CH_CRASH",
+            "metals": "CH_METALS",
+            "forex": "CH_FX",
+            "crypto": "CH_CRYPTO",
+            "indices": "CH_IDX",
+            "baskets": "CH_BSK",
+            "drift-switch": "CH_DS",
+        },
+        startup_verify_broadcast=True,
+        startup_verify_once=True,
+        startup_verify_delay_sec=0.0,
+    )
+    ad = DiscordAdapter(cfg)
+    try:
+        assert ad.channel_ids["crash-boom"] == "CH_CRASH"
+        assert ad.channel_ids["forex-majors"] == "CH_FX"
+        assert ad.channel_ids["forex-minors"] == "CH_FX"
+        assert ad.channel_ids["fx-baskets"] == "CH_BSK"
+        assert ad.channel_ids["crypto-signals"] == "CH_CRYPTO"
+        assert ad.channel_ids["stock-indices"] == "CH_IDX"
+        assert ad.channel_ids["daily-reset"] == "CH_DS"
+    finally:
+        await ad.close()
+
+    settings = AppSettings(
+        active_profile="validated_v3_gross",
+        storage=StorageSettings(
+            sqlite_path=str(tmp_path / "boot_verify.db"),
+            backup_dir=str(tmp_path / "bkp"),
+        ),
+        notifications=cfg,
+    )
+    rt = PirateRuntime(settings)
+    rt.notif_router.providers = {"discord": DiscordAdapter(cfg)}
+    rt.notif_router.providers["discord"]._channels_ready = True  # type: ignore[attr-defined]
+    try:
+        first = await rt._run_startup_verification(thread_wait_sec=0.0, reply_pace_sec=0.0)
+        assert first == 9
+        assert rt.repo.get_preference("startup_verify_completed") is True
+        second = await rt._run_startup_verification(thread_wait_sec=0.0, reply_pace_sec=0.0)
+        assert second == 0
+    finally:
+        await rt.notif_router.stop()
+

@@ -41,6 +41,21 @@ class DiscordAdapter:
         self.cfg = settings
         self.api_base = api_base.rstrip("/")
         self.channel_ids: dict[str, str] = dict(settings.discord_channel_map)
+        _alias_fallbacks: tuple[tuple[str, tuple[str, ...]], ...] = (
+            ("crash-boom", ("crash-indices", "boom-indices")),
+            ("forex-majors", ("forex",)),
+            ("forex-minors", ("forex",)),
+            ("fx-baskets", ("baskets",)),
+            ("crypto-signals", ("crypto",)),
+            ("stock-indices", ("indices", "stocks")),
+            ("daily-reset", ("drift-switch",)),
+        )
+        for canonical, aliases in _alias_fallbacks:
+            if canonical not in self.channel_ids:
+                for alias in aliases:
+                    if self.channel_ids.get(alias):
+                        self.channel_ids[canonical] = self.channel_ids[alias]
+                        break
         self.default_channel_id = settings.discord_default_channel_id
         self._session: aiohttp.ClientSession | None = None
         self._channels_ready = False

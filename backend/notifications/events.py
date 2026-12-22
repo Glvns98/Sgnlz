@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -280,3 +281,183 @@ def build_system_alert_event(
         channel_slug="live-feed",
         payload={"component": component, "title": title, "message": message},
     )
+
+
+def build_startup_verification_events(
+    *,
+    active_profile: str,
+    execution_mode: str,
+    symbols_count: int,
+    providers: list[str],
+    run_id: str | None = None,
+) -> list[NotificationEvent]:
+    """Build 9 canonical [TEST] startup verification events across status, Thread A (7-stage BUY PB), and Thread B (SELL FLIP)."""
+    rid = (run_id or uuid.uuid4().hex[:6]).strip()
+    now = time.time()
+    sig_a = f"bootA-{rid}"
+    pos_a = f"posA-{rid}"
+    pos_a2 = f"posA2-{rid}"
+    sig_b = f"bootB-{rid}"
+    prov_text = ", ".join(providers) if providers else "none"
+    return [
+        NotificationEvent(
+            event_id=f"b0-{rid}",
+            event_type=NotificationEventType.SYSTEM_ALERT,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:0",
+            channel_slug="live-feed",
+            created_at=now,
+            payload={
+                "component": "startup_verify",
+                "title": "Pirate AMTS v6 Online",
+                "message": f"[TEST] Profile: {active_profile} · Mode: {execution_mode} · Symbols: {symbols_count} · Channels: {prov_text}",
+            },
+        ),
+        NotificationEvent(
+            event_id=f"b1-{rid}",
+            event_type=NotificationEventType.NEW_SIGNAL,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:1",
+            symbol="CRASH1000",
+            market_category="crash_boom",
+            channel_slug="crash-boom",
+            signal_id=sig_a,
+            created_at=now + 0.2,
+            payload={
+                "symbol": "CRASH1000", "display_name": "Crash 1000", "direction": "BUY",
+                "signal_type": "PB", "timeframe": "5M", "entry": 6000.0, "stop": 5985.0,
+                "target": 6060.0, "rr": 4.0, "htf": "BULL", "regime": "TRENDING",
+                "config_version": active_profile, "max_stack": 2, "breakeven_r": 0.4,
+                "partial_r": 1.5, "partial_pct": 50.0, "trailing_mode": "ATR_CHANDELIER",
+                "decimals": 2, "test_tag": "[TEST]",
+            },
+        ),
+        NotificationEvent(
+            event_id=f"b2-{rid}",
+            event_type=NotificationEventType.STOP_UPDATED,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:2",
+            symbol="CRASH1000",
+            market_category="crash_boom",
+            channel_slug="crash-boom",
+            signal_id=sig_a,
+            position_id=pos_a,
+            created_at=now + 0.4,
+            payload={
+                "symbol": "CRASH1000", "display_name": "Crash 1000", "direction": "BUY",
+                "entry": 6000.0, "initial_stop": 5985.0, "old_stop": 5985.0, "current_stop": 5992.5,
+                "current_price": 6006.0, "r_multiple": 0.40, "trailing_mode": "2-Step Defense",
+                "is_step1_cut": True, "decimals": 2, "test_tag": "[TEST]",
+            },
+        ),
+        NotificationEvent(
+            event_id=f"b3-{rid}",
+            event_type=NotificationEventType.BREAKEVEN_REACHED,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:3",
+            symbol="CRASH1000",
+            market_category="crash_boom",
+            channel_slug="crash-boom",
+            signal_id=sig_a,
+            position_id=pos_a,
+            created_at=now + 0.6,
+            payload={
+                "symbol": "CRASH1000", "display_name": "Crash 1000", "direction": "BUY",
+                "entry": 6000.0, "initial_stop": 5985.0, "current_stop": 6000.75,
+                "current_price": 6006.5, "r_multiple": 0.43, "max_stack": 2,
+                "stacking_unlocked": True, "decimals": 2, "test_tag": "[TEST]",
+            },
+        ),
+        NotificationEvent(
+            event_id=f"b4-{rid}",
+            event_type=NotificationEventType.PARTIAL_PROFIT,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:4",
+            symbol="CRASH1000",
+            market_category="crash_boom",
+            channel_slug="crash-boom",
+            signal_id=sig_a,
+            position_id=pos_a,
+            created_at=now + 0.8,
+            payload={
+                "symbol": "CRASH1000", "display_name": "Crash 1000", "direction": "BUY",
+                "current_price": 6022.5, "current_stop": 6000.75, "r_multiple": 1.50,
+                "partial_pct": 50.0, "remaining_size_pct": 50.0, "banked_r": 0.75,
+                "trailing_mode": "ATR_CHANDELIER", "decimals": 2, "test_tag": "[TEST]",
+            },
+        ),
+        NotificationEvent(
+            event_id=f"b5-{rid}",
+            event_type=NotificationEventType.STOP_UPDATED,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:5",
+            symbol="CRASH1000",
+            market_category="crash_boom",
+            channel_slug="crash-boom",
+            signal_id=sig_a,
+            position_id=pos_a,
+            created_at=now + 1.0,
+            payload={
+                "symbol": "CRASH1000", "display_name": "Crash 1000", "direction": "BUY",
+                "entry": 6000.0, "initial_stop": 5985.0, "old_stop": 6000.75, "current_stop": 6020.25,
+                "current_price": 6035.0, "r_multiple": 2.33, "trailing_mode": "STEP_TRAIL",
+                "decimals": 2, "test_tag": "[TEST]",
+            },
+        ),
+        NotificationEvent(
+            event_id=f"b6-{rid}",
+            event_type=NotificationEventType.POSITION_ACTIVE,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:6",
+            symbol="CRASH1000",
+            market_category="crash_boom",
+            channel_slug="crash-boom",
+            signal_id=sig_a,
+            position_id=pos_a2,
+            created_at=now + 1.2,
+            payload={
+                "symbol": "CRASH1000", "display_name": "Crash 1000", "direction": "BUY",
+                "signal_type": "PB", "entry": 6020.0, "initial_stop": 6005.0,
+                "current_price": 6021.0, "target": 6080.0, "r_multiple": 0.07,
+                "stack_leg": 2, "max_stack": 2, "stack_trail_mode": "UNIFIED",
+                "active_net_risk_r": 1.0, "decimals": 2, "test_tag": "[TEST]",
+            },
+        ),
+        NotificationEvent(
+            event_id=f"b7-{rid}",
+            event_type=NotificationEventType.POSITION_CLOSED,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:7",
+            symbol="CRASH1000",
+            market_category="crash_boom",
+            channel_slug="crash-boom",
+            signal_id=sig_a,
+            position_id=pos_a,
+            created_at=now + 1.4,
+            payload={
+                "symbol": "CRASH1000", "display_name": "Crash 1000", "direction": "BUY",
+                "entry": 6000.0, "current_price": 6051.0, "r_multiple": 2.45,
+                "banked_r": 0.75, "duration": "1h 18m", "outcome": "WIN",
+                "exit_reason": "PROTECTED_STOP", "decimals": 2, "test_tag": "[TEST]",
+            },
+        ),
+        NotificationEvent(
+            event_id=f"b8-{rid}",
+            event_type=NotificationEventType.NEW_SIGNAL,
+            priority=AlertPriority.HIGH,
+            dedupe_key=f"boot:{rid}:8",
+            symbol="frxXAUUSD",
+            market_category="metals",
+            channel_slug="metals",
+            signal_id=sig_b,
+            created_at=now + 1.6,
+            payload={
+                "symbol": "frxXAUUSD", "display_name": "Gold/USD", "direction": "SELL",
+                "signal_type": "FLIP", "timeframe": "5M", "entry": 2648.50, "stop": 2652.25,
+                "target": 2641.00, "rr": 2.0, "htf": "BEAR", "regime": "TRENDING",
+                "config_version": active_profile, "breakeven_r": 0.65, "partial_r": 1.5,
+                "partial_pct": 33.0, "trailing_mode": "ATR_CHANDELIER",
+                "decimals": 2, "test_tag": "[TEST]",
+            },
+        ),
+    ]

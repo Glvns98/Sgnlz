@@ -34,6 +34,7 @@ from backend.notifications.events import (
     build_new_signal_event,
     build_portfolio_summary_event,
     build_signal_invalidated_event,
+    build_startup_verification_events,
     build_trade_event_notification,
 )
 from backend.notifications.router import NotificationRouter
@@ -282,6 +283,64 @@ class PirateRuntime:
             )
             self.notif_router.enqueue(evt)
 
+    async def _sleep_or_stop(self, seconds: float) -> bool:
+        if seconds <= 0:
+            return self._stop_event.is_set()
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), timeout=seconds)
+            return True
+        except TimeoutError:
+            return False
+
+    async def _run_startup_verification(
+        self,
+        *,
+        thread_wait_sec: float = 3.0,
+        reply_pace_sec: float = 0.8,
+    ) -> int:
+        if (
+            self.settings.notifications.startup_verify_once
+            and self.repo.get_preference("startup_verify_completed") is True
+        ):
+            logger.info("Startup verification broadcast already completed for this DB; skipping.")
+            return 0
+        if await self._sleep_or_stop(max(0.0, self.settings.notifications.startup_verify_delay_sec)):
+            return 0
+        configured = [
+            name
+            for name, p in self.notif_router.providers.items()
+            if self.notif_router._enabled.get(name, True) and p.is_configured()
+        ]
+        events = build_startup_verification_events(
+            active_profile=self.settings.active_profile or "validated_v3_gross",
+            execution_mode=self.settings.execution.mode.value,
+            symbols_count=len(self.market_pool.instruments),
+            providers=configured,
+        )
+        enqueued = 0
+        for ev in (events[0], events[1], events[8]):
+            if self.notif_router.enqueue(ev):
+                enqueued += 1
+        if await self._sleep_or_stop(thread_wait_sec):
+            return enqueued
+        for ev in events[2:8]:
+            if self.notif_router.enqueue(ev):
+                enqueued += 1
+            if await self._sleep_or_stop(reply_pace_sec):
+                return enqueued
+        self.repo.set_preference("startup_verify_completed", True)
+        self.record_event(
+            "INFO",
+            "notifications",
+            f"Enqueued {enqueued} startup verification notifications across {', '.join(configured)}",
+        )
+        logger.info(
+            "Enqueued %d startup verification notifications across: %s",
+            enqueued,
+            ", ".join(configured) or "none",
+        )
+        return enqueued
+
     def _on_instruments_discovered(self, metas: list[InstrumentMeta]) -> None:
         self.repo.upsert_instruments(metas)
 
@@ -322,6 +381,9 @@ class PirateRuntime:
                 "deriv_market_pool",
                 lambda: self.market_pool.run_forever(on_discovered=self._on_instruments_discovered),
             )
+
+        if self.settings.notifications.startup_verify_broadcast:
+            self.supervisor.start_task("startup_verify", self._run_startup_verification)
 
         use_bridge = self.settings.bridge.enabled if bind_bridge is None else bind_bridge
         if use_bridge:

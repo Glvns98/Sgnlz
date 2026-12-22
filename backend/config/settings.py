@@ -146,6 +146,9 @@ class NotificationSettings(BaseModel):
     portfolio_summary_interval_sec: int = 3600
     daily_recap_utc_hour: int = 0
     worker_poll_sec: float = 0.5
+    startup_verify_broadcast: bool = False
+    startup_verify_once: bool = True
+    startup_verify_delay_sec: float = 8.0
 
 
 class BridgeSettings(BaseModel):
@@ -398,6 +401,9 @@ def load_settings(
             base_backoff_sec=float(os.getenv("NOTIFICATION_BASE_BACKOFF_SEC", "2.0")),
             portfolio_summary_interval_sec=int(os.getenv("NOTIFICATION_PORTFOLIO_INTERVAL_SEC", "3600")),
             daily_recap_utc_hour=int(os.getenv("DAILY_RECAP_UTC_HOUR", "0")),
+            startup_verify_broadcast=_bool("STARTUP_VERIFY_BROADCAST", False),
+            startup_verify_once=_bool("STARTUP_VERIFY_ONCE", True),
+            startup_verify_delay_sec=float(os.getenv("STARTUP_VERIFY_DELAY_SEC", "8.0")),
         ),
         bridge=BridgeSettings(
             enabled=_bool("BRIDGE_ENABLED", True),
