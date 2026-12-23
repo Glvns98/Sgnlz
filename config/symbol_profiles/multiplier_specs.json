@@ -1,0 +1,2185 @@
+{
+  "version": 1,
+  "currency": "USD",
+  "last_synced_utc": "2026-12-23T14:08:51.575923+00:00",
+  "selection_rule": "odd: len//2 | even: (len//2)-1 (lower-middle conservative)",
+  "total_symbols": 95,
+  "supported_count": 62,
+  "unsupported_count": 33,
+  "confirmed_v3_supported_count": 18,
+  "symbols": {
+    "1HZ100V": {
+      "symbol": "1HZ100V",
+      "display_name": "Volatility 100 (1s) Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        40,
+        100,
+        200,
+        300,
+        400
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:01.797960+00:00",
+      "error": ""
+    },
+    "1HZ10V": {
+      "symbol": "1HZ10V",
+      "display_name": "Volatility 10 (1s) Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        400,
+        1000,
+        2000,
+        3000,
+        4000
+      ],
+      "selected_mid_multiplier": 2000,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:02.974311+00:00",
+      "error": ""
+    },
+    "1HZ15V": {
+      "symbol": "1HZ15V",
+      "display_name": "Volatility 15 (1s) Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        300,
+        1000,
+        1500,
+        2000,
+        3000
+      ],
+      "selected_mid_multiplier": 1500,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:04.123022+00:00",
+      "error": ""
+    },
+    "1HZ25V": {
+      "symbol": "1HZ25V",
+      "display_name": "Volatility 25 (1s) Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        160,
+        400,
+        800,
+        1200,
+        1600
+      ],
+      "selected_mid_multiplier": 800,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:05.266424+00:00",
+      "error": ""
+    },
+    "1HZ30V": {
+      "symbol": "1HZ30V",
+      "display_name": "Volatility 30 (1s) Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        140,
+        400,
+        700,
+        1000,
+        1400
+      ],
+      "selected_mid_multiplier": 700,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:06.347764+00:00",
+      "error": ""
+    },
+    "1HZ50V": {
+      "symbol": "1HZ50V",
+      "display_name": "Volatility 50 (1s) Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        80,
+        200,
+        400,
+        600,
+        800
+      ],
+      "selected_mid_multiplier": 400,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:07.511065+00:00",
+      "error": ""
+    },
+    "1HZ75V": {
+      "symbol": "1HZ75V",
+      "display_name": "Volatility 75 (1s) Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        50,
+        100,
+        200,
+        300,
+        500
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:08.706882+00:00",
+      "error": ""
+    },
+    "1HZ90V": {
+      "symbol": "1HZ90V",
+      "display_name": "Volatility 90 (1s) Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        45,
+        100,
+        200,
+        300,
+        450
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:09.869245+00:00",
+      "error": ""
+    },
+    "BOOM100": {
+      "symbol": "BOOM100",
+      "display_name": "Boom 100 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:10.833972+00:00",
+      "error": ""
+    },
+    "BOOM1000": {
+      "symbol": "BOOM1000",
+      "display_name": "Boom 1000 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        400,
+        500
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:11.324715+00:00",
+      "error": ""
+    },
+    "BOOM150N": {
+      "symbol": "BOOM150N",
+      "display_name": "Boom 150 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        300,
+        500,
+        1000,
+        1500,
+        2000
+      ],
+      "selected_mid_multiplier": 1000,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:12.342499+00:00",
+      "error": ""
+    },
+    "BOOM200": {
+      "symbol": "BOOM200",
+      "display_name": "Boom 200 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:13.333514+00:00",
+      "error": ""
+    },
+    "BOOM300N": {
+      "symbol": "BOOM300N",
+      "display_name": "Boom 300 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        20,
+        40,
+        60,
+        80,
+        100
+      ],
+      "selected_mid_multiplier": 60,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:13.846583+00:00",
+      "error": ""
+    },
+    "BOOM50": {
+      "symbol": "BOOM50",
+      "display_name": "Boom 50 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        500,
+        1000,
+        2000,
+        3000,
+        4000
+      ],
+      "selected_mid_multiplier": 2000,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:14.825243+00:00",
+      "error": ""
+    },
+    "BOOM500": {
+      "symbol": "BOOM500",
+      "display_name": "Boom 500 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        150,
+        200,
+        300,
+        400
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:15.846466+00:00",
+      "error": ""
+    },
+    "BOOM600": {
+      "symbol": "BOOM600",
+      "display_name": "Boom 600 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        150,
+        200,
+        300,
+        400
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:16.832994+00:00",
+      "error": ""
+    },
+    "BOOM900": {
+      "symbol": "BOOM900",
+      "display_name": "Boom 900 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        150,
+        200,
+        300,
+        400
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:17.819567+00:00",
+      "error": ""
+    },
+    "BOOM99": {
+      "symbol": "BOOM99",
+      "display_name": "Boom 99 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:18.825921+00:00",
+      "error": ""
+    },
+    "CRASH100": {
+      "symbol": "CRASH100",
+      "display_name": "Crash 100 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:19.309483+00:00",
+      "error": ""
+    },
+    "CRASH1000": {
+      "symbol": "CRASH1000",
+      "display_name": "Crash 1000 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        400,
+        500
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:19.794748+00:00",
+      "error": ""
+    },
+    "CRASH150N": {
+      "symbol": "CRASH150N",
+      "display_name": "Crash 150 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        300,
+        500,
+        1000,
+        1500,
+        2000
+      ],
+      "selected_mid_multiplier": 1000,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:20.782133+00:00",
+      "error": ""
+    },
+    "CRASH200": {
+      "symbol": "CRASH200",
+      "display_name": "Crash 200 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:21.739277+00:00",
+      "error": ""
+    },
+    "CRASH300N": {
+      "symbol": "CRASH300N",
+      "display_name": "Crash 300 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        20,
+        40,
+        60,
+        80,
+        100
+      ],
+      "selected_mid_multiplier": 60,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:22.222176+00:00",
+      "error": ""
+    },
+    "CRASH50": {
+      "symbol": "CRASH50",
+      "display_name": "Crash 50 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        500,
+        1000,
+        2000,
+        3000,
+        4000
+      ],
+      "selected_mid_multiplier": 2000,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:23.214706+00:00",
+      "error": ""
+    },
+    "CRASH500": {
+      "symbol": "CRASH500",
+      "display_name": "Crash 500 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        150,
+        200,
+        300,
+        400
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:24.203240+00:00",
+      "error": ""
+    },
+    "CRASH600": {
+      "symbol": "CRASH600",
+      "display_name": "Crash 600 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        150,
+        200,
+        300,
+        400
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:25.167296+00:00",
+      "error": ""
+    },
+    "CRASH900": {
+      "symbol": "CRASH900",
+      "display_name": "Crash 900 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        150,
+        200,
+        300,
+        400
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:26.177508+00:00",
+      "error": ""
+    },
+    "CRASH99": {
+      "symbol": "CRASH99",
+      "display_name": "Crash 99 Index",
+      "market": "synthetic_index",
+      "submarket": "crash_index",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:27.172428+00:00",
+      "error": ""
+    },
+    "JD10": {
+      "symbol": "JD10",
+      "display_name": "Jump 10 Index",
+      "market": "synthetic_index",
+      "submarket": "jump_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        1000
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:27.703379+00:00",
+      "error": ""
+    },
+    "JD100": {
+      "symbol": "JD100",
+      "display_name": "Jump 100 Index",
+      "market": "synthetic_index",
+      "submarket": "jump_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        10,
+        20,
+        30,
+        50,
+        100
+      ],
+      "selected_mid_multiplier": 30,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:28.691955+00:00",
+      "error": ""
+    },
+    "JD25": {
+      "symbol": "JD25",
+      "display_name": "Jump 25 Index",
+      "market": "synthetic_index",
+      "submarket": "jump_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        50,
+        100,
+        150,
+        250,
+        500
+      ],
+      "selected_mid_multiplier": 150,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:29.701191+00:00",
+      "error": ""
+    },
+    "JD50": {
+      "symbol": "JD50",
+      "display_name": "Jump 50 Index",
+      "market": "synthetic_index",
+      "submarket": "jump_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        20,
+        40,
+        60,
+        100,
+        200
+      ],
+      "selected_mid_multiplier": 60,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:30.690730+00:00",
+      "error": ""
+    },
+    "JD75": {
+      "symbol": "JD75",
+      "display_name": "Jump 75 Index",
+      "market": "synthetic_index",
+      "submarket": "jump_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        15,
+        30,
+        50,
+        75,
+        150
+      ],
+      "selected_mid_multiplier": 50,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:31.769193+00:00",
+      "error": ""
+    },
+    "OTC_AEX": {
+      "symbol": "OTC_AEX",
+      "display_name": "Netherlands 25",
+      "market": "indices",
+      "submarket": "europe_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:54.366649+00:00",
+      "error": ""
+    },
+    "OTC_AS51": {
+      "symbol": "OTC_AS51",
+      "display_name": "Australia 200",
+      "market": "indices",
+      "submarket": "asia_oceania_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:54.959273+00:00",
+      "error": ""
+    },
+    "OTC_DJI": {
+      "symbol": "OTC_DJI",
+      "display_name": "Wall Street 30",
+      "market": "indices",
+      "submarket": "americas_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:55.568671+00:00",
+      "error": ""
+    },
+    "OTC_FCHI": {
+      "symbol": "OTC_FCHI",
+      "display_name": "France 40",
+      "market": "indices",
+      "submarket": "europe_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:56.441509+00:00",
+      "error": ""
+    },
+    "OTC_FTSE": {
+      "symbol": "OTC_FTSE",
+      "display_name": "UK 100",
+      "market": "indices",
+      "submarket": "europe_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:57.113673+00:00",
+      "error": ""
+    },
+    "OTC_GDAXI": {
+      "symbol": "OTC_GDAXI",
+      "display_name": "Germany 40",
+      "market": "indices",
+      "submarket": "europe_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:57.624229+00:00",
+      "error": ""
+    },
+    "OTC_HSI": {
+      "symbol": "OTC_HSI",
+      "display_name": "Hong Kong 50",
+      "market": "indices",
+      "submarket": "asia_oceania_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:58.168831+00:00",
+      "error": ""
+    },
+    "OTC_N225": {
+      "symbol": "OTC_N225",
+      "display_name": "Japan 225",
+      "market": "indices",
+      "submarket": "asia_oceania_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:58.817816+00:00",
+      "error": ""
+    },
+    "OTC_NDX": {
+      "symbol": "OTC_NDX",
+      "display_name": "US Tech 100",
+      "market": "indices",
+      "submarket": "americas_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:59.449242+00:00",
+      "error": ""
+    },
+    "OTC_SPC": {
+      "symbol": "OTC_SPC",
+      "display_name": "US 500",
+      "market": "indices",
+      "submarket": "americas_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:00.083294+00:00",
+      "error": ""
+    },
+    "OTC_SSMI": {
+      "symbol": "OTC_SSMI",
+      "display_name": "Swiss 20",
+      "market": "indices",
+      "submarket": "europe_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:00.604919+00:00",
+      "error": ""
+    },
+    "OTC_SX5E": {
+      "symbol": "OTC_SX5E",
+      "display_name": "Euro 50",
+      "market": "indices",
+      "submarket": "europe_OTC",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:01.136475+00:00",
+      "error": ""
+    },
+    "RB100": {
+      "symbol": "RB100",
+      "display_name": "Range Break 100 Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        20,
+        40,
+        60,
+        80,
+        100
+      ],
+      "selected_mid_multiplier": 60,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:32.748658+00:00",
+      "error": ""
+    },
+    "RB200": {
+      "symbol": "RB200",
+      "display_name": "Range Break 200 Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        20,
+        40,
+        60,
+        80,
+        100
+      ],
+      "selected_mid_multiplier": 60,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:33.951769+00:00",
+      "error": ""
+    },
+    "RDBEAR": {
+      "symbol": "RDBEAR",
+      "display_name": "Bear Market Index",
+      "market": "synthetic_index",
+      "submarket": "random_daily",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:35.053594+00:00",
+      "error": ""
+    },
+    "RDBULL": {
+      "symbol": "RDBULL",
+      "display_name": "Bull Market Index",
+      "market": "synthetic_index",
+      "submarket": "random_daily",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:08:35.565536+00:00",
+      "error": ""
+    },
+    "R_10": {
+      "symbol": "R_10",
+      "display_name": "Volatility 10 Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        400,
+        1000,
+        2000,
+        3000,
+        4000
+      ],
+      "selected_mid_multiplier": 2000,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:36.190794+00:00",
+      "error": ""
+    },
+    "R_100": {
+      "symbol": "R_100",
+      "display_name": "Volatility 100 Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        40,
+        100,
+        200,
+        300,
+        400
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:37.291552+00:00",
+      "error": ""
+    },
+    "R_25": {
+      "symbol": "R_25",
+      "display_name": "Volatility 25 Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        160,
+        400,
+        800,
+        1200,
+        1600
+      ],
+      "selected_mid_multiplier": 800,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:38.418098+00:00",
+      "error": ""
+    },
+    "R_50": {
+      "symbol": "R_50",
+      "display_name": "Volatility 50 Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        80,
+        200,
+        400,
+        600,
+        800
+      ],
+      "selected_mid_multiplier": 400,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:39.629291+00:00",
+      "error": ""
+    },
+    "R_75": {
+      "symbol": "R_75",
+      "display_name": "Volatility 75 Index",
+      "market": "synthetic_index",
+      "submarket": "random_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        50,
+        100,
+        200,
+        300,
+        500
+      ],
+      "selected_mid_multiplier": 200,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:40.747057+00:00",
+      "error": ""
+    },
+    "WLDAUD": {
+      "symbol": "WLDAUD",
+      "display_name": "AUD Basket",
+      "market": "synthetic_index",
+      "submarket": "forex_basket",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        50,
+        100,
+        150,
+        250,
+        500
+      ],
+      "selected_mid_multiplier": 150,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:41.712140+00:00",
+      "error": ""
+    },
+    "WLDEUR": {
+      "symbol": "WLDEUR",
+      "display_name": "EUR Basket",
+      "market": "synthetic_index",
+      "submarket": "forex_basket",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        50,
+        100,
+        150,
+        250,
+        500
+      ],
+      "selected_mid_multiplier": 150,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:42.695860+00:00",
+      "error": ""
+    },
+    "WLDGBP": {
+      "symbol": "WLDGBP",
+      "display_name": "GBP Basket",
+      "market": "synthetic_index",
+      "submarket": "forex_basket",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        50,
+        100,
+        150,
+        250,
+        500
+      ],
+      "selected_mid_multiplier": 150,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:43.694575+00:00",
+      "error": ""
+    },
+    "WLDUSD": {
+      "symbol": "WLDUSD",
+      "display_name": "USD Basket",
+      "market": "synthetic_index",
+      "submarket": "forex_basket",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        50,
+        100,
+        150,
+        250,
+        500
+      ],
+      "selected_mid_multiplier": 150,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:44.695547+00:00",
+      "error": ""
+    },
+    "WLDXAU": {
+      "symbol": "WLDXAU",
+      "display_name": "Gold Basket",
+      "market": "synthetic_index",
+      "submarket": "commodity_basket",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        50,
+        100,
+        150,
+        250,
+        500
+      ],
+      "selected_mid_multiplier": 150,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:45.688223+00:00",
+      "error": ""
+    },
+    "cryBTCUSD": {
+      "symbol": "cryBTCUSD",
+      "display_name": "BTC/USD",
+      "market": "cryptocurrency",
+      "submarket": "non_stable_coin",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:29.601142+00:00",
+      "error": ""
+    },
+    "cryETHUSD": {
+      "symbol": "cryETHUSD",
+      "display_name": "ETH/USD",
+      "market": "cryptocurrency",
+      "submarket": "non_stable_coin",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:30.638441+00:00",
+      "error": ""
+    },
+    "frxAUDCAD": {
+      "symbol": "frxAUDCAD",
+      "display_name": "AUD/CAD",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:32.521922+00:00",
+      "error": ""
+    },
+    "frxAUDCHF": {
+      "symbol": "frxAUDCHF",
+      "display_name": "AUD/CHF",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:33.050224+00:00",
+      "error": ""
+    },
+    "frxAUDJPY": {
+      "symbol": "frxAUDJPY",
+      "display_name": "AUD/JPY",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:33.585040+00:00",
+      "error": ""
+    },
+    "frxAUDNZD": {
+      "symbol": "frxAUDNZD",
+      "display_name": "AUD/NZD",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:34.689689+00:00",
+      "error": ""
+    },
+    "frxAUDUSD": {
+      "symbol": "frxAUDUSD",
+      "display_name": "AUD/USD",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:35.338917+00:00",
+      "error": ""
+    },
+    "frxEURAUD": {
+      "symbol": "frxEURAUD",
+      "display_name": "EUR/AUD",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:36.462909+00:00",
+      "error": ""
+    },
+    "frxEURCAD": {
+      "symbol": "frxEURCAD",
+      "display_name": "EUR/CAD",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:37.623735+00:00",
+      "error": ""
+    },
+    "frxEURCHF": {
+      "symbol": "frxEURCHF",
+      "display_name": "EUR/CHF",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:38.737734+00:00",
+      "error": ""
+    },
+    "frxEURGBP": {
+      "symbol": "frxEURGBP",
+      "display_name": "EUR/GBP",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:39.844774+00:00",
+      "error": ""
+    },
+    "frxEURJPY": {
+      "symbol": "frxEURJPY",
+      "display_name": "EUR/JPY",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:41.031703+00:00",
+      "error": ""
+    },
+    "frxEURNZD": {
+      "symbol": "frxEURNZD",
+      "display_name": "EUR/NZD",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:42.210057+00:00",
+      "error": ""
+    },
+    "frxEURUSD": {
+      "symbol": "frxEURUSD",
+      "display_name": "EUR/USD",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:42.725971+00:00",
+      "error": ""
+    },
+    "frxGBPAUD": {
+      "symbol": "frxGBPAUD",
+      "display_name": "GBP/AUD",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:43.865576+00:00",
+      "error": ""
+    },
+    "frxGBPCAD": {
+      "symbol": "frxGBPCAD",
+      "display_name": "GBP/CAD",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:45.034774+00:00",
+      "error": ""
+    },
+    "frxGBPCHF": {
+      "symbol": "frxGBPCHF",
+      "display_name": "GBP/CHF",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:45.534735+00:00",
+      "error": ""
+    },
+    "frxGBPJPY": {
+      "symbol": "frxGBPJPY",
+      "display_name": "GBP/JPY",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:46.090698+00:00",
+      "error": ""
+    },
+    "frxGBPNZD": {
+      "symbol": "frxGBPNZD",
+      "display_name": "GBP/NZD",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:47.172716+00:00",
+      "error": ""
+    },
+    "frxGBPUSD": {
+      "symbol": "frxGBPUSD",
+      "display_name": "GBP/USD",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:47.704428+00:00",
+      "error": ""
+    },
+    "frxNZDJPY": {
+      "symbol": "frxNZDJPY",
+      "display_name": "NZD/JPY",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:48.898699+00:00",
+      "error": ""
+    },
+    "frxNZDUSD": {
+      "symbol": "frxNZDUSD",
+      "display_name": "NZD/USD",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:49.406981+00:00",
+      "error": ""
+    },
+    "frxUSDCAD": {
+      "symbol": "frxUSDCAD",
+      "display_name": "USD/CAD",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:49.950594+00:00",
+      "error": ""
+    },
+    "frxUSDCHF": {
+      "symbol": "frxUSDCHF",
+      "display_name": "USD/CHF",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:51.087297+00:00",
+      "error": ""
+    },
+    "frxUSDJPY": {
+      "symbol": "frxUSDJPY",
+      "display_name": "USD/JPY",
+      "market": "forex",
+      "submarket": "major_pairs",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:52.205214+00:00",
+      "error": ""
+    },
+    "frxUSDMXN": {
+      "symbol": "frxUSDMXN",
+      "display_name": "USD/MXN",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:53.257476+00:00",
+      "error": ""
+    },
+    "frxUSDPLN": {
+      "symbol": "frxUSDPLN",
+      "display_name": "USD/PLN",
+      "market": "forex",
+      "submarket": "minor_pairs",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:53.828892+00:00",
+      "error": ""
+    },
+    "frxXAGUSD": {
+      "symbol": "frxXAGUSD",
+      "display_name": "Silver/USD",
+      "market": "commodities",
+      "submarket": "metals",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:26.576034+00:00",
+      "error": ""
+    },
+    "frxXAUUSD": {
+      "symbol": "frxXAUUSD",
+      "display_name": "Gold/USD",
+      "market": "commodities",
+      "submarket": "metals",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        200,
+        300,
+        500,
+        800
+      ],
+      "selected_mid_multiplier": 300,
+      "min_stake": 1.0,
+      "max_stake": 2000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:07:27.661158+00:00",
+      "error": ""
+    },
+    "frxXPDUSD": {
+      "symbol": "frxXPDUSD",
+      "display_name": "Palladium/USD",
+      "market": "commodities",
+      "submarket": "metals",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:28.634001+00:00",
+      "error": ""
+    },
+    "frxXPTUSD": {
+      "symbol": "frxXPTUSD",
+      "display_name": "Platinum/USD",
+      "market": "commodities",
+      "submarket": "metals",
+      "multipliers_supported": false,
+      "supported_contract_types": [],
+      "available_multipliers": [],
+      "selected_mid_multiplier": null,
+      "min_stake": null,
+      "max_stake": null,
+      "default_stake": null,
+      "currency": "USD",
+      "stake_limits_source": "none",
+      "last_synced_utc": "2026-12-23T14:07:29.132001+00:00",
+      "error": ""
+    },
+    "stpRNG": {
+      "symbol": "stpRNG",
+      "display_name": "Step Index 100",
+      "market": "synthetic_index",
+      "submarket": "step_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        750,
+        2000,
+        3500,
+        5500,
+        7500
+      ],
+      "selected_mid_multiplier": 3500,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:46.783775+00:00",
+      "error": ""
+    },
+    "stpRNG2": {
+      "symbol": "stpRNG2",
+      "display_name": "Step Index 200",
+      "market": "synthetic_index",
+      "submarket": "step_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        400,
+        1000,
+        2000,
+        3000,
+        4000
+      ],
+      "selected_mid_multiplier": 2000,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:47.778500+00:00",
+      "error": ""
+    },
+    "stpRNG3": {
+      "symbol": "stpRNG3",
+      "display_name": "Step Index 300",
+      "market": "synthetic_index",
+      "submarket": "step_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        300,
+        1000,
+        1500,
+        2000,
+        3000
+      ],
+      "selected_mid_multiplier": 1500,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:48.788200+00:00",
+      "error": ""
+    },
+    "stpRNG4": {
+      "symbol": "stpRNG4",
+      "display_name": "Step Index 400",
+      "market": "synthetic_index",
+      "submarket": "step_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        200,
+        500,
+        1000,
+        1500,
+        2000
+      ],
+      "selected_mid_multiplier": 1000,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:49.751789+00:00",
+      "error": ""
+    },
+    "stpRNG5": {
+      "symbol": "stpRNG5",
+      "display_name": "Step Index 500",
+      "market": "synthetic_index",
+      "submarket": "step_index",
+      "multipliers_supported": true,
+      "supported_contract_types": [
+        "MULTDOWN",
+        "MULTUP"
+      ],
+      "available_multipliers": [
+        100,
+        300,
+        500,
+        700,
+        1000
+      ],
+      "selected_mid_multiplier": 500,
+      "min_stake": 1.0,
+      "max_stake": 1000.0,
+      "default_stake": 2.0,
+      "currency": "USD",
+      "stake_limits_source": "proposal",
+      "last_synced_utc": "2026-12-23T14:08:50.746706+00:00",
+      "error": ""
+    }
+  }
+}

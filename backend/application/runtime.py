@@ -24,8 +24,9 @@ from backend.core.models import (
     SystemEvent,
     TradeEvent,
 )
-from backend.execution.deriv_live import DerivLiveExecutionClient
+from backend.execution.multiplier_executor import DerivMultiplierExecutor
 from backend.market_data.deriv_pool import DerivMarketDataPool
+from backend.market_data.multiplier_specs import MultiplierSpecStore, load_confirmed_v3_symbols
 from backend.monitoring.health import SupervisedTaskManager, SystemHealthMonitor
 from backend.notifications.events import (
     build_daily_recap_event,
@@ -35,6 +36,7 @@ from backend.notifications.events import (
     build_portfolio_summary_event,
     build_signal_invalidated_event,
     build_startup_verification_events,
+    build_system_alert_event,
     build_trade_event_notification,
 )
 from backend.notifications.router import NotificationRouter
@@ -59,7 +61,17 @@ class PirateRuntime:
         self.health_monitor = SystemHealthMonitor()
         self.supervisor = SupervisedTaskManager(self.repo)
         self.notif_router = NotificationRouter(self.repo, settings.notifications)
-        self.live_executor = DerivLiveExecutionClient(settings.deriv, settings.execution)
+        self.multiplier_specs = MultiplierSpecStore(settings.execution.multiplier_specs_path)
+        loaded_specs = self.multiplier_specs.load()
+        if loaded_specs:
+            logger.info("Loaded %d Deriv Multiplier spec(s) from %s", loaded_specs, self.multiplier_specs.path)
+        self.live_executor = DerivMultiplierExecutor(
+            settings.deriv,
+            settings.execution,
+            multiplier_specs=self.multiplier_specs,
+            on_contract_update=self._on_contract_update,
+            on_connected=self._on_executor_connected,
+        )
 
         self.signal_engine = SignalEngine(
             self.repo,
@@ -72,11 +84,13 @@ class PirateRuntime:
             self.presets,
             settings.execution,
             multiplier=settings.deriv.multiplier,
+            multiplier_specs=self.multiplier_specs,
             live_executor=self.live_executor,
             on_event=self._on_position_event,
             on_position_closed_signal=self.signal_engine.mark_closed,
             on_signal_invalidated=self._on_signal_invalidated,
             on_execution_failed=self._on_execution_failed,
+            on_daily_loss_cap=self._on_daily_loss_cap,
         )
         self.market_pool = DerivMarketDataPool(
             settings.deriv,
@@ -99,6 +113,7 @@ class PirateRuntime:
         self._stop_event = asyncio.Event()
         self._last_recap_date: str | None = None
         self._last_trending_pct: float | None = None
+        self._multiplier_sync_started: bool = False
 
     def record_event(self, level: str, component: str, message: str, details: dict[str, Any] | None = None) -> None:
         self.repo.record_system_event(
@@ -162,6 +177,21 @@ class PirateRuntime:
     async def _on_execution_failed(self, sig: Signal, reason: str) -> None:
         self.notif_router.enqueue(
             build_execution_failed_event(sig, reason, execution_mode=self.settings.execution.mode.value)
+        )
+
+    async def _on_contract_update(self, poc: dict[str, Any]) -> None:
+        await self.position_mgr.on_contract_update(poc)
+
+    async def _on_executor_connected(self) -> None:
+        await self.position_mgr.reconcile_live_contracts()
+
+    async def _on_daily_loss_cap(self, daily_pnl: float, cap: float) -> None:
+        self.notif_router.enqueue(
+            build_system_alert_event(
+                "risk_guard",
+                "Daily Loss Cap Reached",
+                f"Realized P&L ${daily_pnl:.2f} breached -${cap:.2f} daily cap. Switching new signals to PAPER until 00:00 UTC.",
+            )
         )
 
     def build_market_condition_snapshot(self) -> dict[str, Any]:
@@ -343,6 +373,37 @@ class PirateRuntime:
 
     def _on_instruments_discovered(self, metas: list[InstrumentMeta]) -> None:
         self.repo.upsert_instruments(metas)
+        if not self.settings.execution.multiplier_sync_on_startup or self._multiplier_sync_started:
+            return
+        missing = self.multiplier_specs.missing_symbols([m.symbol for m in metas])
+        if not missing and not self.multiplier_specs.is_stale(
+            self.settings.execution.multiplier_sync_max_age_hours
+        ):
+            return
+        self._multiplier_sync_started = True
+        sym_entries = [
+            {
+                "symbol": m.symbol,
+                "display_name": m.display_name,
+                "market": m.category.value,
+                "submarket": m.submarket,
+            }
+            for m in metas
+        ]
+        confirmed = load_confirmed_v3_symbols(
+            f"{self.settings.symbol_profile_dir}/validated_v3_gross.json"
+        )
+        self.supervisor.start_task(
+            "multiplier_spec_sync",
+            lambda: self.multiplier_specs.sync_symbols(
+                self.settings.deriv.ws_public_url,
+                symbols=sym_entries,
+                currency=self.settings.deriv.currency,
+                force=False,
+                max_age_hours=self.settings.execution.multiplier_sync_max_age_hours,
+                confirmed_symbols=confirmed,
+            ),
+        )
 
     async def start(
         self,
@@ -373,8 +434,8 @@ class PirateRuntime:
         if enable_periodic_summary:
             self.supervisor.start_task("terminal_summary", self.terminal.periodic_summary_loop)
 
-        if self.live_executor.is_authorized:
-            self.supervisor.start_task("deriv_live_exec", self.live_executor.run_forever)
+        if self.live_executor.is_execution_enabled:
+            self.supervisor.start_task("deriv_multiplier_exec", self.live_executor.run_forever)
 
         if enable_market_feed:
             self.supervisor.start_task(

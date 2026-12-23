@@ -74,10 +74,23 @@ class MarketCategory(StrEnum):
     OTHER = "other"
 
 
+class TradingMode(StrEnum):
+    PAPER = "PAPER"
+    DEMO = "DEMO"
+    LIVE = "LIVE"
+
+
 class ExecutionMode(StrEnum):
     SIGNAL_ONLY = "SIGNAL_ONLY"
     SIGNAL_AND_PAPER = "SIGNAL_AND_PAPER"
+    DERIV_MULTIPLIER_DEMO = "DERIV_MULTIPLIER_DEMO"
     DERIV_MULTIPLIER_LIVE = "DERIV_MULTIPLIER_LIVE"
+
+
+class ContractLegType(StrEnum):
+    SINGLE = "SINGLE"
+    PARTIAL_LEG = "PARTIAL_LEG"
+    RUNNER_LEG = "RUNNER_LEG"
 
 
 class EntryMode(StrEnum):

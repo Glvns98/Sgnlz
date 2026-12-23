@@ -12,6 +12,7 @@ from typing import Any
 
 from backend.core.enums import (
     AlertPriority,
+    ContractLegType,
     DeliveryStatus,
     Direction,
     ExecutionMode,
@@ -23,6 +24,7 @@ from backend.core.enums import (
 from backend.core.models import (
     Candle,
     InstrumentMeta,
+    MultiplierContract,
     NotificationDelivery,
     NotificationEvent,
     Position,
@@ -393,6 +395,9 @@ class SQLiteRepository:
             signal_reference_price=float(row["signal_reference_price"]) if "signal_reference_price" in keys and row["signal_reference_price"] is not None else None,
             entry_improvement_atr=float(row["entry_improvement_atr"] or 0.0) if "entry_improvement_atr" in keys else 0.0,
             config_version=str(row["config_version"] or "baseline_v1") if "config_version" in keys else "baseline_v1",
+            stack_index=int(row["stack_index"] or 1) if "stack_index" in keys else 1,
+            trading_mode=str(row["trading_mode"] or "PAPER") if "trading_mode" in keys else "PAPER",
+            leg_mode=str(row["leg_mode"] or "SINGLE") if "leg_mode" in keys else "SINGLE",
             discord_channel_id=row["discord_channel_id"] if "discord_channel_id" in keys else None,
             discord_thread_id=row["discord_thread_id"],
             discord_status_msg_id=row["discord_status_msg_id"],
@@ -431,11 +436,12 @@ class SQLiteRepository:
                     execution_mode, is_live_execution, lifecycle_stage, current_price,
                     unrealized_pnl_usd, correlation_id, updated_at,
                     remaining_size_pct, banked_r, partial_exit_price, partial_exit_r,
-                    entry_mode, signal_reference_price, entry_improvement_atr, config_version
+                    entry_mode, signal_reference_price, entry_improvement_atr, config_version,
+                    stack_index, trading_mode, leg_mode
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 ON CONFLICT(position_id) DO UPDATE SET
                     status=excluded.status,
@@ -473,6 +479,9 @@ class SQLiteRepository:
                     signal_reference_price=COALESCE(excluded.signal_reference_price, positions.signal_reference_price),
                     entry_improvement_atr=excluded.entry_improvement_atr,
                     config_version=excluded.config_version,
+                    stack_index=excluded.stack_index,
+                    trading_mode=excluded.trading_mode,
+                    leg_mode=excluded.leg_mode,
                     lifecycle_stage=excluded.lifecycle_stage,
                     current_price=excluded.current_price,
                     unrealized_pnl_usd=excluded.unrealized_pnl_usd,
@@ -539,6 +548,9 @@ class SQLiteRepository:
                     pos.signal_reference_price,
                     pos.entry_improvement_atr,
                     pos.config_version,
+                    pos.stack_index,
+                    pos.trading_mode,
+                    pos.leg_mode,
                 ),
             )
             if event is not None:
@@ -996,10 +1008,188 @@ class SQLiteRepository:
             ).rowcount
         return int(c_del or 0), int(e_del or 0)
 
+    # ------------------------------------------------------------------
+    # Multiplier Contracts (Phase 2/3 live execution & crash recovery)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _row_to_multiplier_contract(row: sqlite3.Row) -> MultiplierContract:
+        return MultiplierContract(
+            contract_id=str(row["contract_id"]),
+            position_id=str(row["position_id"]),
+            symbol=str(row["symbol"]),
+            direction=Direction(str(row["direction"])),
+            contract_type=str(row["contract_type"]),
+            trading_mode=str(row["trading_mode"] or "DEMO"),
+            leg_type=ContractLegType(str(row["leg_type"] or "SINGLE")),
+            stack_index=int(row["stack_index"] or 1),
+            multiplier=int(row["multiplier"]),
+            stake_usd=float(row["stake_usd"]),
+            entry_spot=float(row["entry_spot"]),
+            initial_stop_price=float(row["initial_stop_price"]),
+            current_stop_price=float(row["current_stop_price"]),
+            target_price=float(row["target_price"]) if row["target_price"] is not None else None,
+            initial_risk_distance=float(row["initial_risk_distance"]),
+            native_sl_usd=float(row["native_sl_usd"]) if row["native_sl_usd"] is not None else None,
+            native_tp_usd=float(row["native_tp_usd"]) if row["native_tp_usd"] is not None else None,
+            commission_usd=float(row["commission_usd"] or 0.0),
+            min_sl_usd=float(row["min_sl_usd"]) if row["min_sl_usd"] is not None else None,
+            max_sl_usd=float(row["max_sl_usd"]) if row["max_sl_usd"] is not None else None,
+            virtual_sl_price=float(row["virtual_sl_price"]) if row["virtual_sl_price"] is not None else None,
+            virtual_tp_price=float(row["virtual_tp_price"]) if row["virtual_tp_price"] is not None else None,
+            break_even_active=bool(row["break_even_active"]),
+            step1_active=bool(row["step1_active"]),
+            trailing_stage=str(row["trailing_stage"] or "OPEN"),
+            status=str(row["status"] or "OPEN"),
+            current_spot=float(row["current_spot"]) if row["current_spot"] is not None else None,
+            live_pnl_usd=float(row["live_pnl_usd"] or 0.0),
+            live_r_multiple=float(row["live_r_multiple"] or 0.0),
+            realized_pnl_usd=float(row["realized_pnl_usd"]) if row["realized_pnl_usd"] is not None else None,
+            exit_spot=float(row["exit_spot"]) if row["exit_spot"] is not None else None,
+            close_reason=str(row["close_reason"] or ""),
+            opened_at=float(row["opened_at"]),
+            closed_at=float(row["closed_at"]) if row["closed_at"] is not None else None,
+            updated_at=float(row["updated_at"]),
+        )
+
+    def upsert_multiplier_contract(self, mc: MultiplierContract) -> None:
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO multiplier_contracts (
+                    contract_id, position_id, symbol, direction, contract_type, trading_mode,
+                    leg_type, stack_index, multiplier, stake_usd, entry_spot, initial_stop_price,
+                    current_stop_price, target_price, initial_risk_distance, native_sl_usd,
+                    native_tp_usd, commission_usd, min_sl_usd, max_sl_usd, virtual_sl_price,
+                    virtual_tp_price, break_even_active, step1_active, trailing_stage, status,
+                    current_spot, live_pnl_usd, live_r_multiple, realized_pnl_usd, exit_spot,
+                    close_reason, opened_at, closed_at, updated_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
+                ON CONFLICT(contract_id) DO UPDATE SET
+                    leg_type=excluded.leg_type,
+                    current_stop_price=excluded.current_stop_price,
+                    target_price=excluded.target_price,
+                    native_sl_usd=excluded.native_sl_usd,
+                    native_tp_usd=excluded.native_tp_usd,
+                    commission_usd=excluded.commission_usd,
+                    min_sl_usd=excluded.min_sl_usd,
+                    max_sl_usd=excluded.max_sl_usd,
+                    virtual_sl_price=excluded.virtual_sl_price,
+                    virtual_tp_price=excluded.virtual_tp_price,
+                    break_even_active=excluded.break_even_active,
+                    step1_active=excluded.step1_active,
+                    trailing_stage=excluded.trailing_stage,
+                    status=excluded.status,
+                    current_spot=excluded.current_spot,
+                    live_pnl_usd=excluded.live_pnl_usd,
+                    live_r_multiple=excluded.live_r_multiple,
+                    realized_pnl_usd=excluded.realized_pnl_usd,
+                    exit_spot=excluded.exit_spot,
+                    close_reason=excluded.close_reason,
+                    closed_at=excluded.closed_at,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    mc.contract_id,
+                    mc.position_id,
+                    mc.symbol,
+                    mc.direction.value,
+                    mc.contract_type,
+                    mc.trading_mode,
+                    mc.leg_type.value,
+                    mc.stack_index,
+                    mc.multiplier,
+                    mc.stake_usd,
+                    mc.entry_spot,
+                    mc.initial_stop_price,
+                    mc.current_stop_price,
+                    mc.target_price,
+                    mc.initial_risk_distance,
+                    mc.native_sl_usd,
+                    mc.native_tp_usd,
+                    mc.commission_usd,
+                    mc.min_sl_usd,
+                    mc.max_sl_usd,
+                    mc.virtual_sl_price,
+                    mc.virtual_tp_price,
+                    int(mc.break_even_active),
+                    int(mc.step1_active),
+                    mc.trailing_stage,
+                    mc.status,
+                    mc.current_spot,
+                    mc.live_pnl_usd,
+                    mc.live_r_multiple,
+                    mc.realized_pnl_usd,
+                    mc.exit_spot,
+                    mc.close_reason,
+                    mc.opened_at,
+                    mc.closed_at,
+                    mc.updated_at,
+                ),
+            )
+
+    def get_multiplier_contract(self, contract_id: str) -> MultiplierContract | None:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM multiplier_contracts WHERE contract_id = ?", (str(contract_id),)
+            ).fetchone()
+            return self._row_to_multiplier_contract(row) if row else None
+
+    def get_open_multiplier_contracts(self) -> list[MultiplierContract]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT * FROM multiplier_contracts WHERE status IN ('OPEN', 'CLOSING') ORDER BY opened_at ASC"
+            ).fetchall()
+            return [self._row_to_multiplier_contract(r) for r in rows]
+
+    def get_contracts_for_position(self, position_id: str) -> list[MultiplierContract]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT * FROM multiplier_contracts WHERE position_id = ? ORDER BY opened_at ASC",
+                (position_id,),
+            ).fetchall()
+            return [self._row_to_multiplier_contract(r) for r in rows]
+
+    def get_daily_realized_pnl_usd(
+        self,
+        *,
+        trading_modes: tuple[str, ...] = ("DEMO", "LIVE"),
+        utc_day_start: float | None = None,
+    ) -> float:
+        if utc_day_start is None:
+            import calendar
+
+            now_t = time.gmtime()
+            utc_day_start = float(calendar.timegm((now_t.tm_year, now_t.tm_mon, now_t.tm_mday, 0, 0, 0)))
+        placeholders = ",".join("?" for _ in trading_modes)
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                f"""
+                SELECT COALESCE(SUM(realized_pnl_usd), 0.0) AS total
+                FROM multiplier_contracts
+                WHERE status = 'CLOSED'
+                  AND closed_at >= ?
+                  AND trading_mode IN ({placeholders})
+                """,
+                (utc_day_start, *trading_modes),
+            ).fetchone()
+            return float(row["total"]) if row and row["total"] is not None else 0.0
+
     def count_summary(self) -> dict[str, int]:
         with self._lock, closing(self._connect()) as conn:
             out: dict[str, int] = {}
-            for table in ("positions", "signals", "trade_events", "notification_events", "notification_deliveries", "instruments", "system_events"):
+            for table in (
+                "positions",
+                "signals",
+                "trade_events",
+                "notification_events",
+                "notification_deliveries",
+                "instruments",
+                "system_events",
+                "multiplier_contracts",
+            ):
                 out[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
             for status_row in conn.execute("SELECT status, COUNT(*) AS cnt FROM positions GROUP BY status").fetchall():
                 out[f"positions_{status_row['status'].lower()}"] = int(status_row["cnt"])

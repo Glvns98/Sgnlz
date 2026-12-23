@@ -68,7 +68,7 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)(token|secret|password|api_key|app_id|authorization|client_secret)\s*[:=]\s*\S+"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]+\b"),
     re.compile(r"\bpat_[A-Za-z0-9_-]{8,}\b"),
-    re.compile(r"\bCR\d{5,}\b|\bVRTC\d{5,}\b"),  # Deriv account IDs
+    re.compile(r"\bCR\d{5,}\b|\bVRTC\d{5,}\b|\bDOT\d{5,}\b|\bROT\d{5,}\b"),  # Deriv account IDs
     re.compile(r"https?://[^\s]+/webhooks/[^\s]+", re.IGNORECASE),
     re.compile(r"https?://chat\.googleapis\.com/[^\s]+(?:key=|token=)[^\s]+", re.IGNORECASE),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
@@ -344,7 +344,13 @@ def build_notification_spec(event: NotificationEvent) -> NotificationSpec:
     tf_code = _short_tf_code(str(p.get("timeframe") or "5M"))
     dir_dot = "❇️" if direction == "BUY" else ("🔻" if direction == "SELL" else "⚪")
     is_live = bool(p.get("is_live", False))
-    mode_tag = "LIVE" if is_live else "PAPER"
+    exec_mode_str = str(p.get("execution_mode") or "").upper()
+    if exec_mode_str == "DERIV_MULTIPLIER_DEMO":
+        mode_tag = "DEMO"
+    elif is_live or exec_mode_str == "DERIV_MULTIPLIER_LIVE":
+        mode_tag = "LIVE"
+    else:
+        mode_tag = "PAPER"
     cfg_ver = str(p.get("config_version") or "")
     test_tag = str(p.get("test_tag") or "").strip()
     created_epoch = int(event.created_at)

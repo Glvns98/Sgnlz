@@ -12,9 +12,10 @@ from typing import TYPE_CHECKING
 
 from backend.analytics.metrics import build_analytics_summary
 from backend.analytics.reports import build_daily_recap
-from backend.core.enums import AlertPriority, ExecutionMode, NotificationEventType
+from backend.core.enums import AlertPriority, ExecutionMode, NotificationEventType, TradingMode
 from backend.core.formatting import format_duration, format_price
 from backend.core.models import NotificationEvent
+from backend.market_data.multiplier_specs import format_multiplier_matrix, load_confirmed_v3_symbols
 from backend.notifications.discord_adapter import DiscordAdapter
 from backend.notifications.events import build_daily_recap_event, build_market_condition_event
 
@@ -59,17 +60,26 @@ class OperationalTerminal:
             if s.bridge.enabled
             else "DISABLED"
         )
+        daily_cap_txt = (
+            "OFF" if s.execution.max_daily_loss_usd <= 0 else f"-${s.execution.max_daily_loss_usd:.0f}"
+        )
+        max_ct_txt = (
+            "UNLIMITED"
+            if s.execution.max_concurrent_contracts <= 0
+            else str(s.execution.max_concurrent_contracts)
+        )
         lines = [
             "─" * 78,
             "PIRATE AMTS v6 — HEADLESS AUTONOMOUS TRADING ROBOT",
             "─" * 78,
             f"  Deriv Feed   : {s.deriv.ws_public_url} ({s.deriv.ws_pool_size} shards, max {s.deriv.max_symbols} syms)",
-            f"  Execution    : {s.execution.mode.value} (live_auth={s.execution.live_execution_authorized})",
+            f"  Execution    : {s.execution.trading_mode.value} ({s.execution.mode.value}, v3_only={s.execution.trade_only_confirmed_v3}, daily_cap={daily_cap_txt}, max_contracts={max_ct_txt})",
+            f"  Multipliers  : {len(self.rt.multiplier_specs.specs)} specs loaded ({sum(1 for x in self.rt.multiplier_specs.specs.values() if x.multipliers_supported)} supported)",
             f"  Presets      : {len(self.rt.presets.list_presets())} presets (active config: {self.rt.presets.active_config_version()})",
             f"  Database     : {s.storage.sqlite_path} ({counts.get('positions', 0)} positions, {counts.get('signals', 0)} signals)",
             f"  Channels     : {prov_summary}",
             f"  Sync Bridge  : {bridge_line}",
-            "  CLI Commands : help | status | positions | scan | stats | config | regime | mode | pause | test | notify | channels | close | quit",
+            "  CLI Commands : help | status | positions | scan | stats | config | multipliers | regime | mode | pause | test | notify | channels | close | quit",
             "─" * 78,
         ]
         return "\n".join(lines)
@@ -123,6 +133,7 @@ class OperationalTerminal:
                 "  scan [filter]                Scanner table (e.g. 'scan metals', 'scan open', 'scan trending')",
                 "  stats                        Persisted Paper vs Live analytics & recent closed trades",
                 "  config [status|show <SYM>|rollback]  Inspect or roll back versioned symbol overrides",
+                "  multipliers                  Show discovered Deriv Multiplier matrix & mid selections",
                 "  regime [publish]             Show or broadcast cross-market regime snapshot",
                 "  mode [SIGNAL_ONLY|SIGNAL_AND_PAPER]  Show or switch execution mode (live blocked in CLI)",
                 "  pause                        Pause / resume opening new positions",
@@ -283,6 +294,13 @@ class OperationalTerminal:
                     self.rt.record_event("WARNING", "cli", f"Config rolled back: {msg}")
                 return f"[CONFIG] {msg}"
             return "[CONFIG] Usage: config [status|show <SYMBOL>|rollback]"
+        if cmd in ("multipliers", "mult"):
+            confirmed = load_confirmed_v3_symbols(
+                f"{self.rt.settings.symbol_profile_dir}/validated_v3_gross.json"
+            )
+            return format_multiplier_matrix(
+                self.rt.multiplier_specs.specs, confirmed_symbols=confirmed
+            )
         if cmd == "regime":
             snap = self.rt.build_market_condition_snapshot()
             if args and args[0].lower() == "publish":
@@ -293,13 +311,15 @@ class OperationalTerminal:
             if not args:
                 return f"[MODE] Current execution mode: {self.rt.settings.execution.mode.value}"
             target = args[0].upper()
-            if target == ExecutionMode.DERIV_MULTIPLIER_LIVE.value:
+            if target in (ExecutionMode.DERIV_MULTIPLIER_LIVE.value, "LIVE"):
                 return "[MODE] Refused: DERIV_MULTIPLIER_LIVE cannot be enabled via CLI. Configure env vars + double lock explicitly."
             if target not in (ExecutionMode.SIGNAL_ONLY.value, ExecutionMode.SIGNAL_AND_PAPER.value):
                 return "[MODE] Usage: mode [SIGNAL_ONLY|SIGNAL_AND_PAPER]"
             new_mode = ExecutionMode(target)
             self.rt.settings.execution.mode = new_mode
+            self.rt.settings.execution.trading_mode = TradingMode.PAPER
             self.rt.position_mgr.exec_cfg.mode = new_mode
+            self.rt.position_mgr.exec_cfg.trading_mode = TradingMode.PAPER
             self.rt.record_event("INFO", "cli", f"Execution mode switched to {new_mode.value}")
             return f"[MODE] Execution mode switched to {new_mode.value}"
         if cmd == "pause":

@@ -172,6 +172,7 @@ async def test_signal_only_and_rejected_live_order_never_fabricate_positions(tmp
     (tmp_path / "live").mkdir(exist_ok=True)
     live_cfg = _settings(tmp_path / "live", mode=ExecutionMode.DERIV_MULTIPLIER_LIVE)
     live_cfg.execution.live_execution_authorized = True
+    live_cfg.execution.trade_only_confirmed_v3 = False
     live_cfg.deriv.api_token = "pat_test_fake"
     live_cfg.deriv.app_id = "12345"
     rt_live = PirateRuntime(live_cfg)

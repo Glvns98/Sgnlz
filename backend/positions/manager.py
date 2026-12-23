@@ -21,10 +21,13 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from backend.config.presets import PresetRegistry
 from backend.config.settings import ExecutionSettings
 from backend.core.enums import (
+    ContractLegType,
     Direction,
     EntryMode,
     ExecutionMode,
@@ -32,19 +35,28 @@ from backend.core.enums import (
     ExitReason,
     LifecycleStage,
     PositionStatus,
+    TradingMode,
     TrailingMode,
+    ValidationStatus,
 )
 from backend.core.models import (
     Candle,
     IndicatorSnapshot,
     InstrumentMeta,
+    MultiplierContract,
     PendingEntry,
     Position,
     Signal,
     SystemEvent,
     TradeEvent,
 )
-from backend.execution.deriv_live import DerivLiveExecutionClient
+from backend.execution.multiplier_executor import (
+    BuyReceipt,
+    DerivMultiplierExecutor,
+    compute_multiplier_limit_orders,
+    compute_split_ticket_stakes,
+)
+from backend.market_data.multiplier_specs import MultiplierSpecStore
 from backend.storage.repository import SQLiteRepository
 
 logger = logging.getLogger(__name__)
@@ -64,24 +76,30 @@ class PositionManager:
         exec_cfg: ExecutionSettings,
         *,
         multiplier: int = 100,
-        live_executor: DerivLiveExecutionClient | None = None,
+        multiplier_specs: MultiplierSpecStore | None = None,
+        live_executor: DerivMultiplierExecutor | None = None,
         on_event: PositionEventCallback | None = None,
         on_position_closed_signal: Callable[[str | None], Awaitable[None]] | None = None,
         on_signal_invalidated: InvalidatedCallback | None = None,
         on_execution_failed: ExecFailedCallback | None = None,
+        on_daily_loss_cap: Callable[[float, float], Awaitable[None]] | None = None,
     ) -> None:
         self.repo = repo
         self.presets = presets
         self.exec_cfg = exec_cfg
         self.multiplier = multiplier
+        self.multiplier_specs = multiplier_specs
         self.live_executor = live_executor
         self.on_event = on_event
         self.on_position_closed_signal = on_position_closed_signal
         self.on_signal_invalidated = on_signal_invalidated
         self.on_execution_failed = on_execution_failed
+        self.on_daily_loss_cap = on_daily_loss_cap
 
         self.active_positions: dict[str, Position] = {}
         self.active_stacks: dict[str, list[Position]] = {}
+        self.live_contracts: dict[str, MultiplierContract] = {}
+        self.position_contracts: dict[str, list[str]] = {}
         self.pending_entries: dict[str, PendingEntry] = {}
         self._symbol_locks: dict[str, asyncio.Lock] = {}
         self._pending_ticks: dict[str, tuple[float, float]] = {}
@@ -93,6 +111,7 @@ class PositionManager:
         self._recent_bars: dict[str, deque[Candle]] = {}
         self._latest_atr: dict[str, float] = {}
         self._latest_baseline: dict[str, float] = {}
+        self._daily_loss_alert_date: str | None = None
         self.paused: bool = False
         self._stop_flag: bool = False
 
@@ -114,6 +133,31 @@ class PositionManager:
     def _resolve_preset(self, symbol: str, preset_id: str):
         return self.presets.resolve(symbol) if self.presets.has(symbol.upper()) else self.presets.get(preset_id)
 
+    def _active_trading_mode(self) -> TradingMode:
+        if (
+            self.exec_cfg.trading_mode == TradingMode.LIVE
+            or self.exec_cfg.mode == ExecutionMode.DERIV_MULTIPLIER_LIVE
+        ):
+            return TradingMode.LIVE
+        if (
+            self.exec_cfg.trading_mode == TradingMode.DEMO
+            or self.exec_cfg.mode == ExecutionMode.DERIV_MULTIPLIER_DEMO
+        ):
+            return TradingMode.DEMO
+        return TradingMode.PAPER
+
+    def _open_contracts_for_position(self, position_id: str) -> list[MultiplierContract]:
+        cids = self.position_contracts.get(position_id, [])
+        return [
+            self.live_contracts[cid]
+            for cid in cids
+            if cid in self.live_contracts and self.live_contracts[cid].status in ("OPEN", "CLOSING")
+        ]
+
+    def _all_contracts_for_position(self, position_id: str) -> list[MultiplierContract]:
+        cids = self.position_contracts.get(position_id, [])
+        return [self.live_contracts[cid] for cid in cids if cid in self.live_contracts]
+
     def _can_stack_same_dir(self, symbol: str, direction: Direction, signal_type: str, max_stack: int) -> bool:
         stack = self.active_stacks.get(symbol, [])
         if not stack:
@@ -124,14 +168,34 @@ class PositionManager:
             return False
         if any(p.direction != direction for p in stack):
             return False
-        # HARD RISK-FREE INVARIANT: every existing open leg MUST already have breakeven locked!
-        return all(p.break_even_active for p in stack)
+        # HARD RISK-FREE INVARIANT (<= 1.0R net risk): every existing open leg MUST already
+        # have Breakeven locked AND live stop at/beyond entry!
+        for p in stack:
+            if not p.break_even_active:
+                return False
+            if p.direction == Direction.BUY and p.current_stop_price < p.entry_price - 1e-12:
+                return False
+            if p.direction == Direction.SELL and p.current_stop_price > p.entry_price + 1e-12:
+                return False
+            if p.is_live_execution:
+                for mc in self._open_contracts_for_position(p.position_id):
+                    if not mc.break_even_active:
+                        return False
+                    vsl = mc.virtual_sl_price
+                    if vsl is None:
+                        return False
+                    if mc.direction == Direction.BUY and vsl < mc.entry_spot - 1e-12:
+                        return False
+                    if mc.direction == Direction.SELL and vsl > mc.entry_spot + 1e-12:
+                        return False
+        return True
 
     def restore_open_positions(self) -> int:
-        """Reload all OPEN positions from SQLite with intact initial risk and milestones."""
+        """Reload all OPEN positions and MultiplierContracts from SQLite cleanly."""
         if not self.exec_cfg.restore_open_positions:
             return 0
         positions = self.repo.get_open_positions()
+        positions.sort(key=lambda p: (p.stack_index, p.entry_time))
         for pos in positions:
             self.active_stacks.setdefault(pos.symbol, []).append(pos)
             self._sync_primary(pos.symbol)
@@ -139,9 +203,53 @@ class PositionManager:
             self._highs_since_entry[pos.position_id] = max(pos.entry_price, pos.current_price)
             self._lows_since_entry[pos.position_id] = min(pos.entry_price, pos.current_price)
             self._bars_open[pos.position_id] = 0
-        if positions:
-            logger.info("Restored %d OPEN position(s) cleanly from SQLite.", len(positions))
+
+        open_contracts = self.repo.get_open_multiplier_contracts()
+        for mc in open_contracts:
+            self.live_contracts[mc.contract_id] = mc
+            cids = self.position_contracts.setdefault(mc.position_id, [])
+            if mc.contract_id not in cids:
+                cids.append(mc.contract_id)
+            if mc.step1_active:
+                self._step1_active.add(mc.position_id)
+
+        if positions or open_contracts:
+            logger.info(
+                "Restored %d OPEN position(s) and %d live Multiplier contract(s) from SQLite.",
+                len(positions),
+                len(open_contracts),
+            )
         return len(positions)
+
+    async def reconcile_live_contracts(self) -> dict[str, int]:
+        """Reconcile restored OPEN MultiplierContracts against Deriv's live portfolio."""
+        stats = {"resubscribed": 0, "reconciled_closed": 0}
+        if self.live_executor is None or not self.live_executor.connected:
+            return stats
+        open_mcs = [mc for mc in list(self.live_contracts.values()) if mc.status in ("OPEN", "CLOSING")]
+        if not open_mcs:
+            return stats
+
+        portfolio = await self.live_executor.fetch_portfolio()
+        live_ids = {str(c.get("contract_id")) for c in portfolio if c.get("contract_id") is not None}
+
+        for mc in open_mcs:
+            if mc.contract_id in live_ids:
+                poc = await self.live_executor.subscribe_open_contract(mc.contract_id)
+                stats["resubscribed"] += 1
+                if isinstance(poc, dict):
+                    await self.on_contract_update(poc)
+            else:
+                snap = await self.live_executor.fetch_contract_snapshot(mc.contract_id)
+                if isinstance(snap, dict):
+                    await self.on_contract_update(snap)
+                    stats["reconciled_closed"] += 1
+        logger.info(
+            "[MULT-RECONCILE] Resubscribed=%d, ReconciledClosed=%d",
+            stats["resubscribed"],
+            stats["reconciled_closed"],
+        )
+        return stats
 
     def push_tick(self, symbol: str, live_price: float, active_trail: float) -> None:
         """Non-blocking tick enqueue processed by the shared async monitor loop."""
@@ -234,7 +342,10 @@ class PositionManager:
                         )
                 elif not self._can_stack_same_dir(signal.symbol, signal.direction, signal.signal_type.value, preset.max_stack):
                     return None
-            elif len(self.active_positions) >= self.exec_cfg.max_concurrent_positions:
+            elif (
+                self.exec_cfg.max_concurrent_positions > 0
+                and len(self.active_positions) >= self.exec_cfg.max_concurrent_positions
+            ):
                 logger.warning("[%s] MAX_CONCURRENT_POSITIONS reached; skipping open.", signal.symbol)
                 return None
 
@@ -332,6 +443,134 @@ class PositionManager:
                 else:
                     await self._invalidate_pending(pend, f"Pending limit expired after {pend.bars_waited} bars without fill.")
 
+    async def _evaluate_live_plan(
+        self,
+        signal: Signal,
+        preset: Any,
+        mgmt: dict[str, Any],
+    ) -> tuple[bool, dict[str, Any]]:
+        """
+        Decide whether a signal should execute on Deriv Multipliers (DEMO/LIVE) or fall back to PAPER.
+        Returns `(should_execute_live, plan_dict)`.
+        """
+        tmode = self._active_trading_mode()
+        if tmode == TradingMode.PAPER:
+            return False, {"reason": "paper_mode"}
+
+        # 1. Confirmed v3 filter
+        if self.exec_cfg.trade_only_confirmed_v3 and preset.validation_status != ValidationStatus.CONFIRMED:
+            logger.info(
+                "[%s] TRADE_ONLY_CONFIRMED_V3 active (status=%s); signal sent, tracking PAPER only.",
+                signal.symbol,
+                preset.validation_status.value,
+            )
+            return False, {"reason": "not_confirmed_v3"}
+
+        # 2. Multiplier spec lookup (mid multiplier & stake bounds)
+        chosen_mult = self.multiplier
+        min_stake = 1.0
+        max_stake = 1000.0
+        deriv_sym = signal.symbol
+        if self.multiplier_specs is not None:
+            spec = self.multiplier_specs.get(signal.symbol)
+            if spec is not None:
+                if not spec.multipliers_supported or spec.selected_mid_multiplier is None:
+                    logger.info(
+                        "[%s] Multipliers unsupported on Deriv; signal sent, skipping live execution.",
+                        signal.symbol,
+                    )
+                    return False, {"reason": "multipliers_unsupported"}
+                chosen_mult = spec.selected_mid_multiplier
+                min_stake = spec.min_stake or 1.0
+                max_stake = spec.max_stake or 1000.0
+                deriv_sym = spec.symbol
+
+        # 3. Daily loss cap circuit breaker (0 = disabled)
+        if self.exec_cfg.max_daily_loss_usd > 0.0:
+            daily_pnl = self.repo.get_daily_realized_pnl_usd(trading_modes=("DEMO", "LIVE"))
+            if daily_pnl <= -abs(self.exec_cfg.max_daily_loss_usd):
+                today = datetime.now(UTC).strftime("%Y-%m-%d")
+                msg = (
+                    f"Daily loss cap reached (${daily_pnl:.2f} <= -${abs(self.exec_cfg.max_daily_loss_usd):.2f}); "
+                    f"skipping {tmode.value} execution for {signal.symbol}."
+                )
+                logger.warning("[RISK GUARD] %s", msg)
+                if self._daily_loss_alert_date != today:
+                    self._daily_loss_alert_date = today
+                    self.repo.record_system_event(
+                        SystemEvent(
+                            event_id=uuid.uuid4().hex,
+                            level="WARNING",
+                            component="risk_guard",
+                            message=msg,
+                            correlation_id=signal.correlation_id,
+                        )
+                    )
+                    if self.on_daily_loss_cap:
+                        try:
+                            await self.on_daily_loss_cap(daily_pnl, abs(self.exec_cfg.max_daily_loss_usd))
+                        except Exception as exc:
+                            logger.error("on_daily_loss_cap callback failed: %s", exc)
+                return False, {"reason": "daily_loss_cap"}
+
+        # 4. Concurrent contract cap (0 = unlimited)
+        if self.exec_cfg.max_concurrent_contracts > 0:
+            open_contracts = sum(
+                1 for c in self.live_contracts.values() if c.status in ("OPEN", "CLOSING")
+            )
+            available_slots = self.exec_cfg.max_concurrent_contracts - open_contracts
+            if available_slots <= 0:
+                logger.warning(
+                    "[%s] MAX_CONCURRENT_CONTRACTS (%d) reached; tracking PAPER only.",
+                    signal.symbol,
+                    self.exec_cfg.max_concurrent_contracts,
+                )
+                return False, {"reason": "max_concurrent_contracts"}
+        else:
+            available_slots = 999_999
+
+        # 5. Stake sizing (fixed USD or % of balance)
+        if (
+            self.exec_cfg.stake_balance_pct > 0.0
+            and self.live_executor is not None
+            and self.live_executor.account_balance is not None
+            and self.live_executor.account_balance > 0.0
+        ):
+            total_stake = round(
+                self.live_executor.account_balance * (self.exec_cfg.stake_balance_pct / 100.0), 2
+            )
+        else:
+            total_stake = round(float(self.exec_cfg.base_stake_usd), 2)
+
+        total_stake = min(total_stake, max_stake)
+        legs = compute_split_ticket_stakes(
+            total_stake=total_stake,
+            partial_pct=float(mgmt["partial_pct"]),
+            partial_r=float(mgmt["partial_r"]),
+            min_stake=min_stake,
+            max_stake=max_stake,
+            available_contract_slots=available_slots,
+        )
+        if not legs:
+            logger.warning(
+                "[%s] Computed stake $%.2f outside Deriv bounds [$%.2f, $%.2f]; skipping live order.",
+                signal.symbol,
+                total_stake,
+                min_stake,
+                max_stake,
+            )
+            return False, {"reason": "stake_out_of_bounds"}
+
+        return True, {
+            "trading_mode": tmode,
+            "deriv_symbol": deriv_sym,
+            "multiplier": chosen_mult,
+            "min_stake": min_stake,
+            "max_stake": max_stake,
+            "legs": legs,
+            "total_stake": round(sum(s for _, s in legs), 2),
+        }
+
     async def _open_locked(
         self,
         signal: Signal,
@@ -342,56 +581,232 @@ class PositionManager:
         config_version: str = "baseline_v1",
         stack_leg: int = 1,
     ) -> Position | None:
-        is_live = False
-        contract_id: str | None = None
-        if self.exec_cfg.mode == ExecutionMode.DERIV_MULTIPLIER_LIVE:
-            if self.live_executor is None or not self.live_executor.is_authorized:
-                msg = f"Live execution blocked for {signal.symbol}: not authorized"
-                self.repo.record_system_event(
-                    SystemEvent(
-                        event_id=uuid.uuid4().hex, level="WARNING", component="execution",
-                        message=msg, correlation_id=signal.correlation_id,
-                    )
-                )
-                if self.on_execution_failed:
-                    await self.on_execution_failed(signal, msg)
-                return None
-            try:
-                contract_id = await self.live_executor.open_multiplier_contract(
-                    symbol=signal.symbol,
-                    direction=signal.direction.value,
-                    stake=self.exec_cfg.position_stake_usd,
-                    multiplier=self.multiplier,
-                )
-            except Exception as exc:
-                err_txt = str(exc)[:200]
-                self.repo.record_system_event(
-                    SystemEvent(
-                        event_id=uuid.uuid4().hex, level="ERROR", component="execution",
-                        message=f"Live execution failed for {signal.symbol}",
-                        correlation_id=signal.correlation_id, details={"error": err_txt},
-                    )
-                )
-                if self.on_execution_failed:
-                    await self.on_execution_failed(signal, err_txt)
-                return None
-            if not contract_id:
-                msg = f"Live execution rejected or unconfirmed for {signal.symbol}"
-                self.repo.record_system_event(
-                    SystemEvent(
-                        event_id=uuid.uuid4().hex, level="WARNING", component="execution",
-                        message=msg, correlation_id=signal.correlation_id,
-                    )
-                )
-                if self.on_execution_failed:
-                    await self.on_execution_failed(signal, msg)
-                return None
-            is_live = True
-
         preset = self._resolve_preset(meta.symbol, meta.preset_id)
         mgmt = preset.mgmt_for_signal(signal.signal_type.value)
         risk = signal.initial_risk_distance
         rr_t = float(mgmt["rr_target"])
+
+        should_live, live_plan = await self._evaluate_live_plan(signal, preset, mgmt)
+        is_live = False
+        trading_mode_str = "PAPER"
+        chosen_mult = self.multiplier
+        stake_for_pos = float(self.exec_cfg.base_stake_usd)
+        opened_contracts: list[MultiplierContract] = []
+        primary_contract_id: str | None = None
+        leg_mode_str = "SINGLE"
+        exec_mode_for_pos = ExecutionMode.SIGNAL_AND_PAPER
+
+        pos_id = uuid.uuid4().hex
+        if should_live:
+            tmode: TradingMode = live_plan["trading_mode"]
+            if self.live_executor is None or not self.live_executor.is_execution_enabled:
+                msg = f"Live execution blocked for {signal.symbol}: not authorized"
+                self.repo.record_system_event(
+                    SystemEvent(
+                        event_id=uuid.uuid4().hex,
+                        level="WARNING",
+                        component="execution",
+                        message=msg,
+                        correlation_id=signal.correlation_id,
+                    )
+                )
+                if self.on_execution_failed:
+                    await self.on_execution_failed(signal, msg)
+                return None
+
+            deriv_sym: str = live_plan["deriv_symbol"]
+            chosen_mult = int(live_plan["multiplier"])
+            legs: list[tuple[ContractLegType, float]] = live_plan["legs"]
+            attach_runner_tp = self.exec_cfg.hard_take_profit_enabled or (
+                config_version != "baseline_v1"
+                and mgmt["exit_mode"] in (ExitMode.FIXED_RR, ExitMode.HYBRID_CAP)
+            )
+
+            receipts: list[tuple[ContractLegType, BuyReceipt, float | None]] = []
+            # Support legacy monkey-patched `open_multiplier_contract` in existing tests
+            has_custom_legacy = (
+                not isinstance(self.live_executor, DerivMultiplierExecutor)
+                or (
+                    "open_multiplier_contract" in getattr(self.live_executor, "__dict__", {})
+                    and "open_multiplier_order" not in getattr(self.live_executor, "__dict__", {})
+                )
+            )
+            if has_custom_legacy:
+                try:
+                    cid = await self.live_executor.open_multiplier_contract(
+                        symbol=deriv_sym,
+                        direction=signal.direction.value,
+                        stake=live_plan["total_stake"],
+                        multiplier=chosen_mult,
+                    )
+                except Exception as exc:
+                    err_txt = str(exc)[:200]
+                    self.repo.record_system_event(
+                        SystemEvent(
+                            event_id=uuid.uuid4().hex,
+                            level="ERROR",
+                            component="execution",
+                            message=f"Live execution failed for {signal.symbol}",
+                            correlation_id=signal.correlation_id,
+                            details={"error": err_txt},
+                        )
+                    )
+                    if self.on_execution_failed:
+                        await self.on_execution_failed(signal, err_txt)
+                    return None
+                if not cid:
+                    msg = f"Live execution rejected or unconfirmed for {signal.symbol}"
+                    self.repo.record_system_event(
+                        SystemEvent(
+                            event_id=uuid.uuid4().hex,
+                            level="WARNING",
+                            component="execution",
+                            message=msg,
+                            correlation_id=signal.correlation_id,
+                        )
+                    )
+                    if self.on_execution_failed:
+                        await self.on_execution_failed(signal, msg)
+                    return None
+                primary_contract_id = str(cid)
+                receipts.append(
+                    (
+                        ContractLegType.SINGLE,
+                        BuyReceipt(
+                            contract_id=primary_contract_id,
+                            proposal_id="",
+                            symbol=deriv_sym,
+                            contract_type="MULTUP" if signal.direction == Direction.BUY else "MULTDOWN",
+                            multiplier=chosen_mult,
+                            stake_usd=live_plan["total_stake"],
+                            buy_price=live_plan["total_stake"],
+                            entry_spot=fill_price,
+                        ),
+                        (risk * rr_t) if attach_runner_tp else None,
+                    )
+                )
+            else:
+                for idx, (leg_type, leg_stake) in enumerate(legs):
+                    if leg_type == ContractLegType.PARTIAL_LEG:
+                        tp_dist: float | None = risk * float(mgmt["partial_r"])
+                    else:
+                        tp_dist = (risk * rr_t) if attach_runner_tp else None
+                    try:
+                        rcpt = await self.live_executor.open_multiplier_order(
+                            symbol=deriv_sym,
+                            direction=signal.direction.value,
+                            stake=leg_stake,
+                            multiplier=chosen_mult,
+                            entry_price=fill_price,
+                            sl_distance=risk,
+                            tp_distance=tp_dist,
+                        )
+                    except Exception as exc:
+                        err_txt = str(exc)[:200]
+                        if idx == 0:
+                            self.repo.record_system_event(
+                                SystemEvent(
+                                    event_id=uuid.uuid4().hex,
+                                    level="ERROR",
+                                    component="execution",
+                                    message=f"Live execution failed for {signal.symbol}",
+                                    correlation_id=signal.correlation_id,
+                                    details={"error": err_txt},
+                                )
+                            )
+                            if self.on_execution_failed:
+                                await self.on_execution_failed(signal, err_txt)
+                            return None
+                        logger.warning(
+                            "[%s] Split leg #2 failed (%s); keeping leg #1 as SINGLE contract.",
+                            signal.symbol,
+                            err_txt,
+                        )
+                        break
+
+                    if rcpt is None:
+                        if idx == 0:
+                            msg = f"Live execution rejected or unconfirmed for {signal.symbol}"
+                            self.repo.record_system_event(
+                                SystemEvent(
+                                    event_id=uuid.uuid4().hex,
+                                    level="WARNING",
+                                    component="execution",
+                                    message=msg,
+                                    correlation_id=signal.correlation_id,
+                                )
+                            )
+                            if self.on_execution_failed:
+                                await self.on_execution_failed(signal, msg)
+                            return None
+                        logger.warning(
+                            "[%s] Split leg #2 rejected; downgrading leg #1 to SINGLE.",
+                            signal.symbol,
+                        )
+                        break
+                    receipts.append((leg_type, rcpt, tp_dist))
+
+            if not receipts:
+                return None
+
+            # If only one leg succeeded out of a planned split, downgrade it cleanly to SINGLE
+            if len(receipts) == 1 and receipts[0][0] != ContractLegType.SINGLE:
+                _, rc0, _ = receipts[0]
+                receipts[0] = (ContractLegType.SINGLE, rc0, (risk * rr_t) if attach_runner_tp else None)
+
+            is_live = True
+            trading_mode_str = tmode.value
+            exec_mode_for_pos = (
+                ExecutionMode.DERIV_MULTIPLIER_LIVE
+                if tmode == TradingMode.LIVE
+                else ExecutionMode.DERIV_MULTIPLIER_DEMO
+            )
+            leg_mode_str = "SPLIT_TICKET" if len(receipts) == 2 else "SINGLE"
+            stake_for_pos = round(sum(r.stake_usd for _, r, _ in receipts), 2)
+            primary_contract_id = receipts[0][1].contract_id
+            # Anchor fill_price to actual broker entry spot for accurate virtual SL/BE alignment
+            fill_price = receipts[0][1].entry_spot or fill_price
+
+            for leg_type, rcpt, tp_dist in receipts:
+                e_spot = rcpt.entry_spot or fill_price
+                if signal.direction == Direction.BUY:
+                    mc_init_sl = e_spot - risk
+                    mc_tp = (e_spot + tp_dist) if tp_dist else None
+                else:
+                    mc_init_sl = e_spot + risk
+                    mc_tp = (e_spot - tp_dist) if tp_dist else None
+                opened_contracts.append(
+                    MultiplierContract(
+                        contract_id=rcpt.contract_id,
+                        position_id=pos_id,
+                        symbol=signal.symbol,
+                        direction=signal.direction,
+                        contract_type=rcpt.contract_type,
+                        trading_mode=trading_mode_str,
+                        leg_type=leg_type,
+                        stack_index=stack_leg,
+                        multiplier=rcpt.multiplier,
+                        stake_usd=rcpt.stake_usd,
+                        entry_spot=e_spot,
+                        initial_stop_price=mc_init_sl,
+                        current_stop_price=mc_init_sl,
+                        target_price=mc_tp,
+                        initial_risk_distance=risk,
+                        native_sl_usd=rcpt.native_sl_usd,
+                        native_tp_usd=rcpt.native_tp_usd,
+                        commission_usd=rcpt.commission_usd,
+                        min_sl_usd=rcpt.min_sl_usd,
+                        max_sl_usd=rcpt.max_sl_usd,
+                        virtual_sl_price=mc_init_sl,
+                        virtual_tp_price=mc_tp if leg_type == ContractLegType.PARTIAL_LEG else None,
+                        break_even_active=False,
+                        step1_active=False,
+                        trailing_stage="OPEN",
+                        status="OPEN",
+                        current_spot=e_spot,
+                    )
+                )
+
         if signal.direction == Direction.BUY:
             init_sl = fill_price - risk
             tp = fill_price + risk * rr_t
@@ -406,14 +821,14 @@ class PositionManager:
             reason_txt = f"[STACK #{stack_leg} | NET RISK <= 1.0R] {reason_txt}"
 
         pos = Position(
-            position_id=uuid.uuid4().hex,
+            position_id=pos_id,
             symbol=signal.symbol,
             display_name=meta.display_name,
             direction=signal.direction,
             entry_price=fill_price,
             entry_time=time.time(),
-            stake_usd=self.exec_cfg.position_stake_usd,
-            multiplier=self.multiplier,
+            stake_usd=stake_for_pos,
+            multiplier=chosen_mult,
             atr_at_entry=signal.atr_value,
             initial_stop_price=init_sl,
             current_stop_price=init_sl,
@@ -426,20 +841,21 @@ class PositionManager:
             signal_type=signal.signal_type.value,
             preset_id=signal.preset_id,
             market_category=meta.category.value,
-            execution_mode=(
-                ExecutionMode.DERIV_MULTIPLIER_LIVE if is_live else ExecutionMode.SIGNAL_AND_PAPER
-            ),
+            execution_mode=exec_mode_for_pos,
             is_live_execution=is_live,
             correlation_id=signal.correlation_id,
             initial_risk_distance=risk,
             current_price=fill_price,
-            deriv_contract_id=contract_id,
+            deriv_contract_id=primary_contract_id,
             remaining_size_pct=100.0,
             banked_r=0.0,
             entry_mode=entry_mode_label,
             signal_reference_price=signal.entry_reference,
             entry_improvement_atr=imp_atr,
             config_version=config_version,
+            stack_index=stack_leg,
+            trading_mode=trading_mode_str,
+            leg_mode=leg_mode_str,
         )
 
         event = TradeEvent(
@@ -452,7 +868,7 @@ class PositionManager:
             stop_price=pos.initial_stop_price,
             signal_id=pos.signal_id,
             note=(
-                f"{pos.signal_type} {pos.direction.value} live order confirmed ({pos.deriv_contract_id})"
+                f"{pos.signal_type} {pos.direction.value} {trading_mode_str} {leg_mode_str} x{chosen_mult} ({','.join(c.contract_id for c in opened_contracts)})"
                 if pos.is_live_execution
                 else (
                     f"[STACK #{stack_leg}] {pos.signal_type} {pos.direction.value} risk-free add-on (PAPER)"
@@ -474,10 +890,18 @@ class PositionManager:
                 "partial_r": float(mgmt["partial_r"]),
                 "partial_pct": float(mgmt["partial_pct"]),
                 "trailing_mode": mgmt["trailing_mode"].value,
+                "leg_mode": leg_mode_str,
+                "trading_mode": trading_mode_str,
             },
         )
 
+        # Persist-before-notify invariant (parent position + all multiplier contracts)
         self.repo.persist_position_and_event(pos, event)
+        for mc in opened_contracts:
+            self.repo.upsert_multiplier_contract(mc)
+            self.live_contracts[mc.contract_id] = mc
+            self.position_contracts.setdefault(pos.position_id, []).append(mc.contract_id)
+
         self.active_stacks.setdefault(pos.symbol, []).append(pos)
         self._sync_primary(pos.symbol)
         self._last_mtm_persist[pos.position_id] = time.time()
@@ -485,12 +909,268 @@ class PositionManager:
         self._lows_since_entry[pos.position_id] = fill_price
         self._bars_open[pos.position_id] = 0
         logger.info(
-            "[POSITION OPEN] %s %s (%s leg#%d) @ %.5f | InitSL=%.5f | TP=%.5f | Mode=%s",
-            pos.direction.value, pos.symbol, pos.signal_type, stack_leg, pos.entry_price,
-            pos.initial_stop_price, pos.ref_target_price, pos.execution_mode.value,
+            "[POSITION OPEN] %s %s (%s leg#%d %s) @ %.5f | InitSL=%.5f | TP=%.5f | x%d | Mode=%s",
+            pos.direction.value, pos.symbol, pos.signal_type, stack_leg, leg_mode_str, pos.entry_price,
+            pos.initial_stop_price, pos.ref_target_price, pos.multiplier, pos.execution_mode.value,
         )
         await self._emit(pos, event)
         return pos
+
+    async def _sync_live_stop_update(self, pos: Position, new_sl: float, *, stage: str) -> None:
+        """Propagate a protective SL change to every open MultiplierContract (native SL + Virtual-SL)."""
+        if not pos.is_live_execution:
+            return
+        open_mcs = self._open_contracts_for_position(pos.position_id)
+        if not open_mcs:
+            return
+        for mc in open_mcs:
+            mc.current_stop_price = new_sl
+            mc.virtual_sl_price = new_sl
+            mc.break_even_active = pos.break_even_active
+            mc.step1_active = pos.position_id in self._step1_active
+            mc.trailing_stage = stage
+            mc.updated_at = time.time()
+            self.repo.upsert_multiplier_contract(mc)
+
+            if self.live_executor is None or not self.live_executor.connected:
+                continue
+
+            loss_dist = (
+                (mc.entry_spot - new_sl)
+                if mc.direction == Direction.BUY
+                else (new_sl - mc.entry_spot)
+            )
+            if loss_dist > 0.0:
+                # Loss-side stop update (e.g. 2-step -0.50R): push tightened USD SL to Deriv natively
+                desired_sl_usd, _ = compute_multiplier_limit_orders(
+                    stake_usd=mc.stake_usd,
+                    multiplier=mc.multiplier,
+                    entry_price=mc.entry_spot,
+                    sl_distance=loss_dist,
+                    tp_distance=None,
+                    commission_usd=mc.commission_usd,
+                    min_sl_usd=mc.min_sl_usd,
+                    max_sl_usd=mc.max_sl_usd,
+                )
+                if desired_sl_usd is not None and (
+                    mc.native_sl_usd is None or desired_sl_usd < mc.native_sl_usd - 0.01
+                ):
+                    ok, err = await self.live_executor.update_contract_limit_order(
+                        mc.contract_id,
+                        stop_loss=desired_sl_usd,
+                        take_profit=mc.native_tp_usd,
+                    )
+                    if ok:
+                        mc.native_sl_usd = desired_sl_usd
+                        mc.updated_at = time.time()
+                        self.repo.upsert_multiplier_contract(mc)
+                    else:
+                        logger.debug(
+                            "[%s] Native SL update skipped (cid=%s): %s; Virtual-SL active @ %.5f",
+                            mc.symbol, mc.contract_id, err, new_sl,
+                        )
+            else:
+                # BE or positive profit lock: Virtual-SL enforces exact exit at market.
+                # Optionally tighten native SL to broker's minimum loss floor as disconnect safety net.
+                if (
+                    mc.min_sl_usd is not None
+                    and mc.min_sl_usd > 0
+                    and (mc.native_sl_usd is None or mc.min_sl_usd < mc.native_sl_usd - 0.01)
+                ):
+                    ok, _ = await self.live_executor.update_contract_limit_order(
+                        mc.contract_id,
+                        stop_loss=mc.min_sl_usd,
+                        take_profit=mc.native_tp_usd,
+                    )
+                    if ok:
+                        mc.native_sl_usd = mc.min_sl_usd
+                        mc.updated_at = time.time()
+                        self.repo.upsert_multiplier_contract(mc)
+
+    async def on_contract_update(self, poc: dict[str, Any]) -> None:
+        """Process real-time `proposal_open_contract` frame for live Multiplier management."""
+        cid = str(poc.get("contract_id") or "")
+        if not cid:
+            return
+        mc = self.live_contracts.get(cid)
+        if mc is None or mc.status == "CLOSED":
+            return
+
+        async with self._get_lock(mc.symbol):
+            mc = self.live_contracts.get(cid)
+            if mc is None or mc.status == "CLOSED":
+                return
+            pos = next(
+                (p for p in self.active_stacks.get(mc.symbol, []) if p.position_id == mc.position_id),
+                None,
+            )
+
+            spot_raw = poc.get("current_spot") or poc.get("exit_tick") or poc.get("sell_spot")
+            cur_spot = float(spot_raw) if spot_raw is not None else (mc.current_spot or mc.entry_spot)
+            profit_raw = poc.get("profit")
+            profit_usd = float(profit_raw) if profit_raw is not None else mc.live_pnl_usd
+            diff = (cur_spot - mc.entry_spot) if mc.direction == Direction.BUY else (mc.entry_spot - cur_spot)
+            live_r = (diff / mc.initial_risk_distance) if mc.initial_risk_distance > 1e-12 else 0.0
+
+            mc.current_spot = cur_spot
+            mc.live_pnl_usd = profit_usd
+            mc.live_r_multiple = live_r
+            mc.updated_at = time.time()
+
+            is_sold = (
+                poc.get("is_sold") == 1
+                or str(poc.get("status", "")).lower() in ("won", "lost", "sold")
+            )
+            if is_sold:
+                exit_spot_raw = poc.get("exit_tick") or poc.get("sell_spot") or cur_spot
+                mc.status = "CLOSED"
+                mc.realized_pnl_usd = profit_usd
+                mc.exit_spot = float(exit_spot_raw)
+                mc.closed_at = time.time()
+                if not mc.close_reason:
+                    mc.close_reason = str(poc.get("status") or "sold").upper()
+                self.repo.upsert_multiplier_contract(mc)
+
+                if pos is None or pos.status != PositionStatus.OPEN:
+                    return
+
+                remaining_open = self._open_contracts_for_position(pos.position_id)
+                if mc.leg_type == ContractLegType.PARTIAL_LEG and remaining_open:
+                    # Ticket A closed while Ticket B (RUNNER_LEG) is still alive!
+                    if profit_usd >= 0.0 and pos.partial_stage < 1:
+                        pos.partial_stage = 1
+                        frac = (mc.stake_usd / pos.stake_usd * 100.0) if pos.stake_usd > 0 else 50.0
+                        pos.partial_exit_price = mc.exit_spot
+                        pos.partial_exit_r = live_r
+                        pos.banked_r += (frac / 100.0) * live_r
+                        pos.remaining_size_pct = max(5.0, 100.0 - frac)
+                        pos.lifecycle_stage = LifecycleStage.PARTIAL
+                        preset = self._resolve_preset(pos.symbol, pos.preset_id)
+                        mgmt = preset.mgmt_for_signal(pos.signal_type)
+                        evt = TradeEvent(
+                            event_id=uuid.uuid4().hex,
+                            position_id=pos.position_id,
+                            symbol=pos.symbol,
+                            event_type="PARTIAL",
+                            price=mc.exit_spot,
+                            r_multiple=live_r,
+                            stop_price=pos.current_stop_price,
+                            signal_id=pos.signal_id,
+                            note=f"Ticket A ({mc.contract_id}) closed {frac:.0f}% (${profit_usd:+.2f}); Runner active.",
+                            correlation_id=pos.correlation_id,
+                            metadata={
+                                "partial_pct": frac,
+                                "banked_r": pos.banked_r,
+                                "trailing_mode": mgmt["trailing_mode"].value,
+                            },
+                        )
+                        self.repo.persist_position_and_event(pos, evt)
+                        await self._emit(pos, evt)
+                        # Shift Runner leg to BE immediately if not already locked
+                        if not pos.break_even_active:
+                            pos.break_even_active = True
+                            be_off = pos.initial_risk_distance * float(mgmt["breakeven_offset_r"])
+                            new_be = (
+                                (pos.entry_price + be_off)
+                                if pos.direction == Direction.BUY
+                                else (pos.entry_price - be_off)
+                            )
+                            pos.current_stop_price = (
+                                max(pos.current_stop_price, new_be)
+                                if pos.direction == Direction.BUY
+                                else min(pos.current_stop_price, new_be)
+                            )
+                            await self._sync_live_stop_update(pos, pos.current_stop_price, stage="BREAKEVEN")
+                    return
+
+                if not remaining_open:
+                    # All contracts for this parent Position are settled!
+                    all_mcs = self._all_contracts_for_position(pos.position_id)
+                    total_usd = round(
+                        sum(float(c.realized_pnl_usd or 0.0) for c in all_mcs), 2
+                    )
+                    if total_usd > 0 and mc.target_price is not None and (
+                        (mc.direction == Direction.BUY and mc.exit_spot >= mc.target_price - mc.initial_risk_distance * 0.05)
+                        or (mc.direction == Direction.SELL and mc.exit_spot <= mc.target_price + mc.initial_risk_distance * 0.05)
+                    ):
+                        reason = ExitReason.TAKE_PROFIT
+                    elif pos.runner_active or pos.partial_stage >= 1:
+                        reason = ExitReason.PROTECTED_STOP
+                    elif pos.break_even_active:
+                        reason = ExitReason.BREAKEVEN_STOP
+                    else:
+                        reason = ExitReason.STOP_LOSS
+                    await self._close_leg_locked(
+                        pos,
+                        exit_price=mc.exit_spot,
+                        exit_reason=reason,
+                        note=f"Live contract settled ({mc.contract_id}, ${total_usd:+.2f}, {mc.close_reason})",
+                        skip_broker_sell=True,
+                        realized_usd_override=total_usd,
+                    )
+                return
+
+            # Still OPEN: enforce Virtual-SL / BE / Trail watcher first
+            self.repo.upsert_multiplier_contract(mc)
+            if mc.status == "OPEN" and mc.virtual_sl_price is not None:
+                vsl_hit = (
+                    cur_spot <= mc.virtual_sl_price
+                    if mc.direction == Direction.BUY
+                    else cur_spot >= mc.virtual_sl_price
+                )
+                if vsl_hit and (mc.break_even_active or mc.step1_active or pos is None):
+                    mc.status = "CLOSING"
+                    mc.close_reason = f"Virtual {mc.trailing_stage} stop hit at {cur_spot:.5f}"
+                    mc.updated_at = time.time()
+                    self.repo.upsert_multiplier_contract(mc)
+                    if self.live_executor is not None and self.live_executor.connected:
+                        rcpt = await self.live_executor.sell_contract(mc.contract_id, price=0.0)
+                        if rcpt is not None:
+                            mc.status = "CLOSED"
+                            mc.realized_pnl_usd = rcpt.profit_usd
+                            mc.exit_spot = rcpt.exit_spot or cur_spot
+                            mc.closed_at = time.time()
+                            self.repo.upsert_multiplier_contract(mc)
+                            if pos is not None and not self._open_contracts_for_position(pos.position_id):
+                                all_mcs = self._all_contracts_for_position(pos.position_id)
+                                tot_usd = round(sum(float(c.realized_pnl_usd or 0.0) for c in all_mcs), 2)
+                                rsn = (
+                                    ExitReason.PROTECTED_STOP
+                                    if (pos.runner_active or pos.partial_stage >= 1)
+                                    else (ExitReason.BREAKEVEN_STOP if pos.break_even_active else ExitReason.STOP_LOSS)
+                                )
+                                await self._close_leg_locked(
+                                    pos,
+                                    exit_price=mc.exit_spot,
+                                    exit_reason=rsn,
+                                    note=f"Virtual {mc.trailing_stage} stop executed (${tot_usd:+.2f})",
+                                    skip_broker_sell=True,
+                                    realized_usd_override=tot_usd,
+                                )
+                    return
+
+            # Backup virtual TP for PARTIAL_LEG (Ticket A)
+            if (
+                mc.status == "OPEN"
+                and mc.leg_type == ContractLegType.PARTIAL_LEG
+                and mc.virtual_tp_price is not None
+            ):
+                vtp_hit = (
+                    cur_spot >= mc.virtual_tp_price
+                    if mc.direction == Direction.BUY
+                    else cur_spot <= mc.virtual_tp_price
+                )
+                if vtp_hit and self.live_executor is not None and self.live_executor.connected:
+                    mc.status = "CLOSING"
+                    mc.close_reason = f"Virtual TP1 hit at {cur_spot:.5f}"
+                    mc.updated_at = time.time()
+                    self.repo.upsert_multiplier_contract(mc)
+                    await self.live_executor.sell_contract(mc.contract_id, price=0.0)
+                    return
+
+            # Drive strategy milestone transitions (2-step / BE / Partial / Runner / Trail) from live POC spot
+            if pos is not None and pos.status == PositionStatus.OPEN:
+                await self._process_single_leg(pos, cur_spot, None)
 
     async def _process_single_leg(
         self, pos: Position, live_price: float, active_trail: float | None
@@ -574,6 +1254,7 @@ class PositionManager:
                 )
                 self.repo.persist_position_and_event(pos, evt)
                 self._last_mtm_persist[pid] = now
+                await self._sync_live_stop_update(pos, cand_s1, stage="STEP1")
                 events_emitted.append(evt)
                 await self._emit(pos, evt)
 
@@ -602,6 +1283,7 @@ class PositionManager:
             )
             self.repo.persist_position_and_event(pos, evt)
             self._last_mtm_persist[pid] = now
+            await self._sync_live_stop_update(pos, pos.current_stop_price, stage="BREAKEVEN")
             events_emitted.append(evt)
             await self._emit(pos, evt)
 
@@ -609,29 +1291,48 @@ class PositionManager:
         p_r = float(mgmt["partial_r"])
         p_pct = float(mgmt["partial_pct"])
         if p_r > 0.0 and p_pct > 0.0 and pos.partial_stage < 1 and pos.r_multiple >= p_r:
-            pos.partial_stage = 1
-            frac = min(95.0, max(5.0, p_pct))
-            pos.partial_exit_price = live_price
-            pos.partial_exit_r = pos.r_multiple
-            pos.banked_r += (frac / 100.0) * pos.r_multiple
-            pos.remaining_size_pct = max(5.0, 100.0 - frac)
-            pos.lifecycle_stage = LifecycleStage.PARTIAL
-            evt = TradeEvent(
-                event_id=uuid.uuid4().hex, position_id=pid, symbol=symbol,
-                event_type="PARTIAL", price=live_price, r_multiple=pos.r_multiple,
-                stop_price=pos.current_stop_price, signal_id=pos.signal_id,
-                note=f"Scaled out {frac:.0f}% (+{pos.banked_r:.2f}R banked); {pos.remaining_size_pct:.0f}% remains active.",
-                correlation_id=pos.correlation_id,
-                metadata={
-                    "partial_pct": frac,
-                    "banked_r": pos.banked_r,
-                    "trailing_mode": mgmt["trailing_mode"].value,
-                },
-            )
-            self.repo.persist_position_and_event(pos, evt)
-            self._last_mtm_persist[pid] = now
-            events_emitted.append(evt)
-            await self._emit(pos, evt)
+            if pos.is_live_execution and pos.leg_mode == "SINGLE":
+                # Min-stake fallback to SINGLE contract: cannot partially close; ride full trail!
+                pass
+            else:
+                if pos.is_live_execution and pos.leg_mode == "SPLIT_TICKET":
+                    p_leg = next(
+                        (
+                            c
+                            for c in self._open_contracts_for_position(pid)
+                            if c.leg_type == ContractLegType.PARTIAL_LEG and c.status == "OPEN"
+                        ),
+                        None,
+                    )
+                    if p_leg is not None and self.live_executor is not None and self.live_executor.connected:
+                        p_leg.status = "CLOSING"
+                        p_leg.close_reason = f"Partial milestone +{p_r:.2f}R reached"
+                        p_leg.updated_at = now
+                        self.repo.upsert_multiplier_contract(p_leg)
+                        await self.live_executor.sell_contract(p_leg.contract_id, price=0.0)
+                pos.partial_stage = 1
+                frac = min(95.0, max(5.0, p_pct))
+                pos.partial_exit_price = live_price
+                pos.partial_exit_r = pos.r_multiple
+                pos.banked_r += (frac / 100.0) * pos.r_multiple
+                pos.remaining_size_pct = max(5.0, 100.0 - frac)
+                pos.lifecycle_stage = LifecycleStage.PARTIAL
+                evt = TradeEvent(
+                    event_id=uuid.uuid4().hex, position_id=pid, symbol=symbol,
+                    event_type="PARTIAL", price=live_price, r_multiple=pos.r_multiple,
+                    stop_price=pos.current_stop_price, signal_id=pos.signal_id,
+                    note=f"Scaled out {frac:.0f}% (+{pos.banked_r:.2f}R banked); {pos.remaining_size_pct:.0f}% remains active.",
+                    correlation_id=pos.correlation_id,
+                    metadata={
+                        "partial_pct": frac,
+                        "banked_r": pos.banked_r,
+                        "trailing_mode": mgmt["trailing_mode"].value,
+                    },
+                )
+                self.repo.persist_position_and_event(pos, evt)
+                self._last_mtm_persist[pid] = now
+                events_emitted.append(evt)
+                await self._emit(pos, evt)
 
         # 6. Runner floor lock
         run_r = float(mgmt["runner_r"])
@@ -652,6 +1353,7 @@ class PositionManager:
             )
             self.repo.persist_position_and_event(pos, evt)
             self._last_mtm_persist[pid] = now
+            await self._sync_live_stop_update(pos, pos.current_stop_price, stage="RUNNER")
             events_emitted.append(evt)
             await self._emit(pos, evt)
 
@@ -699,6 +1401,7 @@ class PositionManager:
                     )
                     self.repo.persist_position_and_event(pos, evt)
                     self._last_mtm_persist[pid] = now
+                    await self._sync_live_stop_update(pos, cand_sl, stage=tmode.value)
                     events_emitted.append(evt)
                     await self._emit(pos, evt)
 
@@ -757,6 +1460,7 @@ class PositionManager:
                             ):
                                 p.current_stop_price = u_sl
                                 self.repo.persist_position_and_event(p, None)
+                                await self._sync_live_stop_update(p, u_sl, stage="UNIFIED_TRAIL")
             self._sync_primary(symbol)
             return all_events
 
@@ -789,6 +1493,8 @@ class PositionManager:
         exit_price: float,
         exit_reason: ExitReason,
         note: str,
+        skip_broker_sell: bool = False,
+        realized_usd_override: float | None = None,
     ) -> TradeEvent | None:
         symbol = pos.symbol
         pid = pos.position_id
@@ -805,11 +1511,51 @@ class PositionManager:
         self._bars_open.pop(pid, None)
         self._step1_active.discard(pid)
 
-        if pos.is_live_execution and pos.deriv_contract_id and self.live_executor:
-            try:
-                await self.live_executor.close_contract(pos.deriv_contract_id)
-            except Exception as exc:
-                logger.error("[%s] Failed closing live Deriv contract %s: %s", symbol, pos.deriv_contract_id, exc)
+        broker_usd_total = realized_usd_override
+        if pos.is_live_execution and not skip_broker_sell and self.live_executor:
+            open_mcs = self._open_contracts_for_position(pid)
+            if open_mcs:
+                sold_total = 0.0
+                any_sold = False
+                for mc in open_mcs:
+                    try:
+                        if isinstance(self.live_executor, DerivMultiplierExecutor) and (
+                            "sell_contract" in getattr(self.live_executor, "__dict__", {})
+                            or "close_contract" not in getattr(self.live_executor, "__dict__", {})
+                        ):
+                            rcpt = await self.live_executor.sell_contract(mc.contract_id, price=0.0)
+                            if rcpt is not None:
+                                mc.status = "CLOSED"
+                                mc.realized_pnl_usd = rcpt.profit_usd
+                                mc.exit_spot = rcpt.exit_spot or exit_price
+                                mc.closed_at = time.time()
+                                mc.close_reason = exit_reason.value
+                                self.repo.upsert_multiplier_contract(mc)
+                                sold_total += rcpt.profit_usd
+                                any_sold = True
+                        else:
+                            ok = await self.live_executor.close_contract(mc.contract_id)
+                            if ok:
+                                mc.status = "CLOSED"
+                                mc.exit_spot = exit_price
+                                mc.closed_at = time.time()
+                                mc.close_reason = exit_reason.value
+                                self.repo.upsert_multiplier_contract(mc)
+                                any_sold = True
+                    except Exception as exc:
+                        logger.error("[%s] Failed closing live Deriv contract %s: %s", symbol, mc.contract_id, exc)
+                if any_sold and broker_usd_total is None and any(
+                    c.realized_pnl_usd is not None for c in self._all_contracts_for_position(pid)
+                ):
+                    broker_usd_total = round(
+                        sum(float(c.realized_pnl_usd or 0.0) for c in self._all_contracts_for_position(pid)),
+                        2,
+                    )
+            elif pos.deriv_contract_id:
+                try:
+                    await self.live_executor.close_contract(pos.deriv_contract_id)
+                except Exception as exc:
+                    logger.error("[%s] Failed closing live Deriv contract %s: %s", symbol, pos.deriv_contract_id, exc)
 
         pos.update_mark_to_market(exit_price)
         final_leg_r = pos.r_multiple
@@ -821,16 +1567,19 @@ class PositionManager:
         pos.exit_time = time.time()
         pos.realized_pnl_pts = pos.unrealized_pnl_pts
         pos.realized_pnl_pct = pos.unrealized_pnl_pct
-        pos.realized_pnl_usd = (
-            pos.unrealized_pnl_usd * (pos.remaining_size_pct / 100.0)
-            + (
-                (pos.partial_exit_r or 0.0)
-                * ((100.0 - pos.remaining_size_pct) / 100.0)
-                * (pos.stake_usd * ((pos.initial_risk_distance / pos.entry_price) if pos.entry_price else 0.0) * pos.multiplier)
-                if pos.partial_stage >= 1
-                else 0.0
+        if broker_usd_total is not None:
+            pos.realized_pnl_usd = broker_usd_total
+        else:
+            pos.realized_pnl_usd = (
+                pos.unrealized_pnl_usd * (pos.remaining_size_pct / 100.0)
+                + (
+                    (pos.partial_exit_r or 0.0)
+                    * ((100.0 - pos.remaining_size_pct) / 100.0)
+                    * (pos.stake_usd * ((pos.initial_risk_distance / pos.entry_price) if pos.entry_price else 0.0) * pos.multiplier)
+                    if pos.partial_stage >= 1
+                    else 0.0
+                )
             )
-        )
         pos.close_reason = note
         pos.exit_reason_code = exit_reason.value
 

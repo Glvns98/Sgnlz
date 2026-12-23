@@ -12,6 +12,7 @@ from typing import Any, Literal
 from backend.core.enums import (
     AlertPriority,
     BaselineMode,
+    ContractLegType,
     DeliveryStatus,
     Direction,
     EntryMode,
@@ -534,6 +535,9 @@ class Position:
     signal_reference_price: float | None = None
     entry_improvement_atr: float = 0.0
     config_version: str = "baseline_v1"
+    stack_index: int = 1
+    trading_mode: str = "PAPER"
+    leg_mode: str = "SINGLE"
 
     # External delivery linkages
     discord_channel_id: str | None = None
@@ -653,6 +657,9 @@ class Position:
             "signal_reference_price": self.signal_reference_price,
             "entry_improvement_atr": self.entry_improvement_atr,
             "config_version": self.config_version,
+            "stack_index": self.stack_index,
+            "trading_mode": self.trading_mode,
+            "leg_mode": self.leg_mode,
             "discord_channel_id": self.discord_channel_id,
             "discord_thread_id": self.discord_thread_id,
             "discord_status_msg_id": self.discord_status_msg_id,
@@ -762,6 +769,86 @@ class NotificationDelivery:
     last_error: str | None = None
     delivered_at: float | None = None
     updated_at: float = field(default_factory=utc_now_ts)
+
+
+@dataclass(slots=True)
+class MultiplierContract:
+    """Persisted Deriv Multiplier contract linked to a parent Position."""
+
+    contract_id: str
+    position_id: str
+    symbol: str
+    direction: Direction
+    contract_type: str  # "MULTUP" | "MULTDOWN"
+    trading_mode: str  # "DEMO" | "LIVE"
+    leg_type: ContractLegType
+    stack_index: int
+    multiplier: int
+    stake_usd: float
+    entry_spot: float
+    initial_stop_price: float
+    current_stop_price: float
+    target_price: float | None
+    initial_risk_distance: float
+    native_sl_usd: float | None = None
+    native_tp_usd: float | None = None
+    commission_usd: float = 0.0
+    min_sl_usd: float | None = None
+    max_sl_usd: float | None = None
+    virtual_sl_price: float | None = None
+    virtual_tp_price: float | None = None
+    break_even_active: bool = False
+    step1_active: bool = False
+    trailing_stage: str = "OPEN"
+    status: str = "OPEN"  # "OPEN" | "CLOSING" | "CLOSED"
+    current_spot: float | None = None
+    live_pnl_usd: float = 0.0
+    live_r_multiple: float = 0.0
+    realized_pnl_usd: float | None = None
+    exit_spot: float | None = None
+    close_reason: str = ""
+    opened_at: float = field(default_factory=utc_now_ts)
+    closed_at: float | None = None
+    updated_at: float = field(default_factory=utc_now_ts)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "contract_id": self.contract_id,
+            "position_id": self.position_id,
+            "symbol": self.symbol,
+            "direction": self.direction.value,
+            "contract_type": self.contract_type,
+            "trading_mode": self.trading_mode,
+            "leg_type": self.leg_type.value,
+            "stack_index": self.stack_index,
+            "multiplier": self.multiplier,
+            "stake_usd": self.stake_usd,
+            "entry_spot": self.entry_spot,
+            "initial_stop_price": self.initial_stop_price,
+            "current_stop_price": self.current_stop_price,
+            "target_price": self.target_price,
+            "initial_risk_distance": self.initial_risk_distance,
+            "native_sl_usd": self.native_sl_usd,
+            "native_tp_usd": self.native_tp_usd,
+            "commission_usd": self.commission_usd,
+            "min_sl_usd": self.min_sl_usd,
+            "max_sl_usd": self.max_sl_usd,
+            "virtual_sl_price": self.virtual_sl_price,
+            "virtual_tp_price": self.virtual_tp_price,
+            "break_even_active": self.break_even_active,
+            "step1_active": self.step1_active,
+            "trailing_stage": self.trailing_stage,
+            "status": self.status,
+            "current_spot": self.current_spot,
+            "live_pnl_usd": self.live_pnl_usd,
+            "live_r_multiple": self.live_r_multiple,
+            "realized_pnl_usd": self.realized_pnl_usd,
+            "exit_spot": self.exit_spot,
+            "close_reason": self.close_reason,
+            "opened_at": self.opened_at,
+            "closed_at": self.closed_at,
+            "updated_at": self.updated_at,
+        }
 
 
 @dataclass(slots=True)

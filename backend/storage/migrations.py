@@ -12,7 +12,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _POSITION_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("initial_stop_price", "REAL"),
@@ -47,6 +47,10 @@ _POSITION_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("signal_reference_price", "REAL"),
     ("entry_improvement_atr", "REAL NOT NULL DEFAULT 0.0"),
     ("config_version", "TEXT NOT NULL DEFAULT 'baseline_v1'"),
+    # Schema v4: autonomous Deriv Multiplier execution metadata
+    ("stack_index", "INTEGER NOT NULL DEFAULT 1"),
+    ("trading_mode", "TEXT NOT NULL DEFAULT 'PAPER'"),
+    ("leg_mode", "TEXT NOT NULL DEFAULT 'SINGLE'"),
 )
 
 
@@ -423,6 +427,55 @@ def run_migrations(db_path: str | Path, backup_dir: str | Path = "data/backups")
                 """
             )
 
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS multiplier_contracts (
+                    contract_id TEXT PRIMARY KEY,
+                    position_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    contract_type TEXT NOT NULL,
+                    trading_mode TEXT NOT NULL DEFAULT 'DEMO',
+                    leg_type TEXT NOT NULL DEFAULT 'SINGLE',
+                    stack_index INTEGER NOT NULL DEFAULT 1,
+                    multiplier INTEGER NOT NULL,
+                    stake_usd REAL NOT NULL,
+                    entry_spot REAL NOT NULL,
+                    initial_stop_price REAL NOT NULL,
+                    current_stop_price REAL NOT NULL,
+                    target_price REAL,
+                    initial_risk_distance REAL NOT NULL,
+                    native_sl_usd REAL,
+                    native_tp_usd REAL,
+                    commission_usd REAL NOT NULL DEFAULT 0.0,
+                    min_sl_usd REAL,
+                    max_sl_usd REAL,
+                    virtual_sl_price REAL,
+                    virtual_tp_price REAL,
+                    break_even_active INTEGER NOT NULL DEFAULT 0,
+                    step1_active INTEGER NOT NULL DEFAULT 0,
+                    trailing_stage TEXT NOT NULL DEFAULT 'OPEN',
+                    status TEXT NOT NULL DEFAULT 'OPEN',
+                    current_spot REAL,
+                    live_pnl_usd REAL NOT NULL DEFAULT 0.0,
+                    live_r_multiple REAL NOT NULL DEFAULT 0.0,
+                    realized_pnl_usd REAL,
+                    exit_spot REAL,
+                    close_reason TEXT NOT NULL DEFAULT '',
+                    opened_at REAL NOT NULL,
+                    closed_at REAL,
+                    updated_at REAL NOT NULL,
+                    FOREIGN KEY (position_id) REFERENCES positions(position_id)
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_mult_contracts_pos ON multiplier_contracts (position_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_mult_contracts_status_sym ON multiplier_contracts (status, symbol)"
+            )
+
             now = time.time()
             conn.execute(
                 """
@@ -432,7 +485,7 @@ def run_migrations(db_path: str | Path, backup_dir: str | Path = "data/backups")
                 (
                     SCHEMA_VERSION,
                     now,
-                    "Pirate AMTS v6 v3: partial-profit accounting, entry precision, config versioning, delivery channel linkage",
+                    "Pirate AMTS v6 v4: autonomous Deriv multiplier_contracts table and position trading/leg metadata",
                 ),
             )
     return SCHEMA_VERSION

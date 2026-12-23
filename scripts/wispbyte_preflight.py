@@ -118,6 +118,7 @@ def audit_disk_footprint() -> dict[str, Any]:
         ("config/symbol_profiles/active.json", ROOT / "config" / "symbol_profiles" / "active.json", set()),
         ("config/symbol_profiles/baseline_v1.json", ROOT / "config" / "symbol_profiles" / "baseline_v1.json", set()),
         ("config/symbol_profiles/validated_v3_gross.json", ROOT / "config" / "symbol_profiles" / "validated_v3_gross.json", set()),
+        ("config/symbol_profiles/multiplier_specs.json", ROOT / "config" / "symbol_profiles" / "multiplier_specs.json", set()),
         ("bot/Pirate/amts_v6_multi_trades.db", ROOT / "bot" / "Pirate" / "amts_v6_multi_trades.db", set()),
         ("secrets/gchat-service-account.json", ROOT / "secrets" / "gchat-service-account.json", set()),
     ]
