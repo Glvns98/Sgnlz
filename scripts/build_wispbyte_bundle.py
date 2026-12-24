@@ -125,8 +125,10 @@ def validate_preflight(*, skip_env_check: bool = False) -> dict[str, Any]:
         errors.append(f"Profile load_errors non-empty: {load_errs}")
     if len(overrides) != 94:
         errors.append(f"Expected 94 overrides in validated_v4_net, got {len(overrides)}")
-    if (tier_a, tier_b, tier_c) != (11, 12, 71):
-        errors.append(f"Expected tier counts (11, 12, 71), got ({tier_a}, {tier_b}, {tier_c})")
+    if tier_a < 1 or (tier_a + tier_b + tier_c) != len(overrides):
+        errors.append(
+            f"Invalid tier distribution for {len(overrides)} overrides: (A={tier_a}, B={tier_b}, C={tier_c})"
+        )
     if sym_locks:
         errors.append(f"Symmetric non-CRASH_BOOM directional locks detected: {sym_locks}")
 

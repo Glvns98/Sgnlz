@@ -648,6 +648,47 @@ class PositionManager:
                 needed_mult = 1.0 / stop_frac
                 higher = [m for m in avail_mults if m >= needed_mult]
                 chosen_mult = higher[0] if higher else avail_mults[-1]
+        elif avail_mults and signal.entry_reference > 0.0 and signal.initial_risk_distance > 0.0:
+            # ATR-aware multiplier step-down + commission-cap guard for non-spike symbols
+            stop_frac = signal.initial_risk_distance / signal.entry_reference
+            fallback_bps = float(getattr(preset, "commission_bps", 0.0) or 0.0)
+
+            def _est_comm_frac(mult_val: int) -> float:
+                if self.live_executor is not None and hasattr(self.live_executor, "estimate_commission_fraction"):
+                    return float(
+                        self.live_executor.estimate_commission_fraction(
+                            deriv_sym, mult_val, fallback_comm_bps_side=fallback_bps
+                        )
+                    )
+                return 2.0 * (max(0.0, fallback_bps) / 10_000.0) * float(mult_val)
+
+            def _fits_limits(mult_val: int) -> tuple[bool, float, float]:
+                c_frac = _est_comm_frac(mult_val)
+                r_frac = stop_frac * float(mult_val) + c_frac
+                return (r_frac <= 0.85 and c_frac <= 0.12), r_frac, c_frac
+
+            ok_cur, cur_risk, cur_comm = _fits_limits(chosen_mult)
+            if not ok_cur:
+                candidates = sorted((m for m in avail_mults if m <= chosen_mult), reverse=True)
+                picked = avail_mults[0]
+                picked_risk, picked_comm = cur_risk, cur_comm
+                for cand_m in candidates:
+                    ok_c, r_c, c_c = _fits_limits(cand_m)
+                    if ok_c:
+                        picked, picked_risk, picked_comm = cand_m, r_c, c_c
+                        break
+                    picked, picked_risk, picked_comm = cand_m, r_c, c_c
+                if picked != chosen_mult:
+                    logger.info(
+                        "[%s] ATR/commission multiplier step-down x%d -> x%d (stop=%.3f%%, est_risk=%.0f%%, est_comm=%.1f%%)",
+                        signal.symbol,
+                        chosen_mult,
+                        picked,
+                        stop_frac * 100.0,
+                        picked_risk * 100.0,
+                        picked_comm * 100.0,
+                    )
+                    chosen_mult = picked
 
         if self.live_executor is not None and hasattr(self.live_executor, "get_effective_stake_bounds"):
             eff_min, eff_max = self.live_executor.get_effective_stake_bounds(deriv_sym, chosen_mult)
@@ -1771,7 +1812,7 @@ class PositionManager:
         if broker_usd_total is not None:
             pos.realized_pnl_usd = broker_usd_total
         else:
-            pos.realized_pnl_usd = (
+            fallback_usd = (
                 pos.unrealized_pnl_usd * (pos.remaining_size_pct / 100.0)
                 + (
                     (pos.partial_exit_r or 0.0)
@@ -1781,6 +1822,9 @@ class PositionManager:
                     else 0.0
                 )
             )
+            if pos.is_live_execution and pos.stake_usd > 0.0:
+                fallback_usd = max(-float(pos.stake_usd), fallback_usd)
+            pos.realized_pnl_usd = fallback_usd
         pos.close_reason = note
         pos.exit_reason_code = exit_reason.value
 

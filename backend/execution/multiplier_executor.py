@@ -811,6 +811,26 @@ class DerivMultiplierExecutor:
             native_tp_usd=native_tp,
         )
 
+    def estimate_commission_fraction(
+        self, symbol: str, multiplier: int, fallback_comm_bps_side: float = 0.0
+    ) -> float:
+        """
+        Estimate Deriv Multiplier round-trip entry commission as a fraction of stake.
+        Uses live cached rate for `(symbol, multiplier)` when present, linearly extrapolates
+        from any other cached multiplier on the same symbol, and falls back to `fallback_comm_bps_side`.
+        """
+        mult_i = int(multiplier)
+        if mult_i <= 0:
+            return 0.0
+        direct = self._commission_rate_cache.get((symbol, mult_i))
+        if direct is not None and direct > 0.0:
+            return float(direct)
+        sym_u = symbol.strip().upper()
+        for (c_sym, c_mult), rate in self._commission_rate_cache.items():
+            if c_sym.strip().upper() == sym_u and c_mult > 0 and rate > 0.0:
+                return float(rate) * (float(mult_i) / float(c_mult))
+        return 2.0 * (max(0.0, float(fallback_comm_bps_side)) / 10_000.0) * float(mult_i)
+
     def get_effective_stake_bounds(self, symbol: str, multiplier: int) -> tuple[float | None, float | None]:
         """Return cached broker `(min_stake, max_stake)` tightened by live account balance if known."""
         min_s, max_s = self._stake_bounds_cache.get((symbol, int(multiplier)), (None, None))

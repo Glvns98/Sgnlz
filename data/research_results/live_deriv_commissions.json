@@ -1,0 +1,362 @@
+{
+  "frxNZDUSD": {
+    "symbol": "frxNZDUSD",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxEURNZD": {
+    "symbol": "frxEURNZD",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxGBPCAD": {
+    "symbol": "frxGBPCAD",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxGBPCHF": {
+    "symbol": "frxGBPCHF",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxGBPNZD": {
+    "symbol": "frxGBPNZD",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxNZDJPY": {
+    "symbol": "frxNZDJPY",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxUSDMXN": {
+    "symbol": "frxUSDMXN",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxUSDPLN": {
+    "symbol": "frxUSDPLN",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxAUDCAD": {
+    "symbol": "frxAUDCAD",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxAUDCHF": {
+    "symbol": "frxAUDCHF",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxAUDNZD": {
+    "symbol": "frxAUDNZD",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.4,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxXPDUSD": {
+    "symbol": "frxXPDUSD",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.5,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "frxXPTUSD": {
+    "symbol": "frxXPTUSD",
+    "multipliers_supported": false,
+    "source": "benchmark_mt5",
+    "spread_bps": 0.5,
+    "commission_bps": 0.5,
+    "slippage_bps": 0.2,
+    "probe_multiplier": null,
+    "probe_comm_usd": null
+  },
+  "cryBTCUSD": {
+    "symbol": "cryBTCUSD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 1.0,
+    "commission_bps": 1.65,
+    "slippage_bps": 0.3,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.33
+  },
+  "cryETHUSD": {
+    "symbol": "cryETHUSD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 1.0,
+    "commission_bps": 3.45,
+    "slippage_bps": 0.3,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.69
+  },
+  "frxEURAUD": {
+    "symbol": "frxEURAUD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.3,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.26
+  },
+  "frxEURCAD": {
+    "symbol": "frxEURCAD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.2,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.24
+  },
+  "frxEURCHF": {
+    "symbol": "frxEURCHF",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.75,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.35
+  },
+  "frxEURGBP": {
+    "symbol": "frxEURGBP",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.2,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.24
+  },
+  "frxEURJPY": {
+    "symbol": "frxEURJPY",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.25,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.25
+  },
+  "frxEURUSD": {
+    "symbol": "frxEURUSD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.2,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.24
+  },
+  "frxGBPAUD": {
+    "symbol": "frxGBPAUD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.05,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.21
+  },
+  "frxGBPJPY": {
+    "symbol": "frxGBPJPY",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.2,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.24
+  },
+  "frxGBPUSD": {
+    "symbol": "frxGBPUSD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.0,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.2
+  },
+  "frxUSDCAD": {
+    "symbol": "frxUSDCAD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.05,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.21
+  },
+  "frxUSDCHF": {
+    "symbol": "frxUSDCHF",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.8,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.36
+  },
+  "frxUSDJPY": {
+    "symbol": "frxUSDJPY",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.45,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.29
+  },
+  "WLDAUD": {
+    "symbol": "WLDAUD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.2,
+    "commission_bps": 1.1,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 50,
+    "probe_comm_usd": 0.11
+  },
+  "WLDEUR": {
+    "symbol": "WLDEUR",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.2,
+    "commission_bps": 0.7,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 50,
+    "probe_comm_usd": 0.07
+  },
+  "WLDGBP": {
+    "symbol": "WLDGBP",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.2,
+    "commission_bps": 0.8,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 50,
+    "probe_comm_usd": 0.08
+  },
+  "WLDUSD": {
+    "symbol": "WLDUSD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.2,
+    "commission_bps": 0.6,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 50,
+    "probe_comm_usd": 0.06
+  },
+  "WLDXAU": {
+    "symbol": "WLDXAU",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.2,
+    "commission_bps": 1.8,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 50,
+    "probe_comm_usd": 0.18
+  },
+  "frxAUDJPY": {
+    "symbol": "frxAUDJPY",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 1.9,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.38
+  },
+  "frxAUDUSD": {
+    "symbol": "frxAUDUSD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.4,
+    "commission_bps": 2.0,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.4
+  },
+  "frxXAGUSD": {
+    "symbol": "frxXAGUSD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.5,
+    "commission_bps": 4.9,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.98
+  },
+  "frxXAUUSD": {
+    "symbol": "frxXAUUSD",
+    "multipliers_supported": true,
+    "source": "live_deriv_proposal",
+    "spread_bps": 0.5,
+    "commission_bps": 1.05,
+    "slippage_bps": 0.2,
+    "probe_multiplier": 100,
+    "probe_comm_usd": 0.21
+  }
+}
