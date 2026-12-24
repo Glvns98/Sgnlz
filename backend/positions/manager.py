@@ -649,7 +649,14 @@ class PositionManager:
                 higher = [m for m in avail_mults if m >= needed_mult]
                 chosen_mult = higher[0] if higher else avail_mults[-1]
 
-        total_stake = min(total_stake, max_stake)
+        if self.live_executor is not None and hasattr(self.live_executor, "get_effective_stake_bounds"):
+            eff_min, eff_max = self.live_executor.get_effective_stake_bounds(deriv_sym, chosen_mult)
+            if eff_min is not None and eff_min > min_stake:
+                min_stake = float(eff_min)
+            if eff_max is not None and eff_max >= min_stake:
+                max_stake = min(max_stake, float(eff_max))
+
+        total_stake = max(min_stake, min(total_stake, max_stake))
         legs = compute_split_ticket_stakes(
             total_stake=total_stake,
             partial_pct=float(mgmt["partial_pct"]),

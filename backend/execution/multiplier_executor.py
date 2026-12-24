@@ -14,9 +14,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dc_field
 from typing import Any
 
 import aiohttp
@@ -28,6 +29,16 @@ from backend.market_data.multiplier_specs import MultiplierSpecStore
 logger = logging.getLogger(__name__)
 
 _MIN_SL_RANGE_RE = re.compile(r"(?:between|minimum|at\s+least|>=)\s*\$?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+_RANGE_BOUND_RE = re.compile(r"between\s*\$?\s*(\d+(?:\.\d+)?)\s*(?:and|to|-)\s*\$?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+_MAX_BOUND_RE = re.compile(
+    r"(?:equal\s+to\s+or\s+lower\s+than|lower\s+than|less\s+than|at\s+most|not\s+exceed|maximum(?:\s+\w+){0,3}\s+(?:is|of)?|<=)\s*\$?\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_MIN_BOUND_RE = re.compile(
+    r"(?:equal\s+to\s+or\s+(?:higher|greater)\s+than|(?:higher|greater)\s+than|more\s+than|at\s+least|minimum(?:\s+\w+){0,3}\s+(?:is|of)?|>=)\s*\$?\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_ACCEPTS_MULTS_RE = re.compile(r"accepts?\s+([\d,\s]+)", re.IGNORECASE)
 _TERMINAL_CLOSED_CODES = {"contractalreadysold", "invalidcontract", "contractexpired"}
 _TERMINAL_CLOSED_SUBSTRS = (
     "expired",
@@ -37,6 +48,148 @@ _TERMINAL_CLOSED_SUBSTRS = (
     "not open",
     "resale of this contract is not offered",
 )
+
+
+@dataclass(slots=True)
+class ProposalError:
+    message: str
+    code: str = ""
+    field: str = ""  # "amount" | "stop_loss" | "take_profit" | "multiplier" | ""
+    bound_type: str = ""  # "max" | "min" | "range" | "multipliers" | ""
+    bound_min: float | None = None
+    bound_max: float | None = None
+    accepted_multipliers: list[int] = dc_field(default_factory=list)
+
+
+def parse_deriv_validation_error(err_obj: dict[str, Any] | str) -> ProposalError:
+    """Parse structured Deriv proposal / contract_update validation errors."""
+    if isinstance(err_obj, str):
+        code = ""
+        msg = err_obj.strip()
+        raw_field = ""
+    else:
+        code = str(err_obj.get("code") or "").strip()
+        msg = str(err_obj.get("message") or code or "proposal error").strip()
+        details = err_obj.get("details")
+        raw_field = str(details.get("field") or "").strip().lower() if isinstance(details, dict) else ""
+
+    norm_field = raw_field.replace("-", "_")
+    if norm_field in ("stake", "amount", "buy_price"):
+        norm_field = "amount"
+    elif norm_field in ("stop_loss", "stoploss"):
+        norm_field = "stop_loss"
+    elif norm_field in ("take_profit", "takeprofit"):
+        norm_field = "take_profit"
+    elif norm_field == "multiplier":
+        norm_field = "multiplier"
+    else:
+        msg_l = msg.lower()
+        if "stop loss" in msg_l or "stop_loss" in msg_l:
+            norm_field = "stop_loss"
+        elif "take profit" in msg_l or "take_profit" in msg_l:
+            norm_field = "take_profit"
+        elif "multiplier" in msg_l:
+            norm_field = "multiplier"
+        elif "stake" in msg_l:
+            norm_field = "amount"
+        else:
+            norm_field = ""
+
+    m_mults = _ACCEPTS_MULTS_RE.search(msg)
+    if norm_field == "multiplier" and m_mults:
+        mults = sorted(
+            {int(tok.strip()) for tok in m_mults.group(1).split(",") if tok.strip().isdigit() and int(tok.strip()) > 0}
+        )
+        if mults:
+            return ProposalError(
+                message=msg,
+                code=code,
+                field="multiplier",
+                bound_type="multipliers",
+                accepted_multipliers=mults,
+            )
+
+    m_rng = _RANGE_BOUND_RE.search(msg)
+    if m_rng:
+        try:
+            lo = float(m_rng.group(1))
+            hi = float(m_rng.group(2))
+            if lo <= hi:
+                return ProposalError(
+                    message=msg,
+                    code=code,
+                    field=norm_field,
+                    bound_type="range",
+                    bound_min=lo,
+                    bound_max=hi,
+                )
+        except ValueError:
+            pass
+
+    m_max = _MAX_BOUND_RE.search(msg)
+    if m_max:
+        try:
+            return ProposalError(
+                message=msg,
+                code=code,
+                field=norm_field,
+                bound_type="max",
+                bound_max=float(m_max.group(1)),
+            )
+        except ValueError:
+            pass
+
+    m_min = _MIN_BOUND_RE.search(msg)
+    if m_min:
+        try:
+            return ProposalError(
+                message=msg,
+                code=code,
+                field=norm_field,
+                bound_type="min",
+                bound_min=float(m_min.group(1)),
+            )
+        except ValueError:
+            pass
+
+    return ProposalError(message=msg, code=code, field=norm_field)
+
+
+def safe_upper_bound_usd(
+    limit_usd: float,
+    *,
+    reference_cap: float | None = None,
+    already_rejected_val: float | None = None,
+    min_usd: float = 0.01,
+) -> float:
+    """
+    Step strictly below Deriv's formatted upper bound when needed to bypass IEEE-754
+    rounding rejections (e.g. `11.50 * 0.60 = 6.8999999999999995` rejecting `6.90`).
+    """
+    lim = round(float(limit_usd), 2)
+    floor = max(0.01, round(float(min_usd), 2))
+    if already_rejected_val is not None and round(float(already_rejected_val), 2) <= lim + 1e-9:
+        return round(max(floor, lim - 0.01), 2)
+    if reference_cap is not None and lim < float(reference_cap) - 0.005:
+        return round(max(floor, lim - 0.01), 2)
+    return round(max(floor, lim), 2)
+
+
+def safe_lower_bound_usd(
+    limit_usd: float,
+    *,
+    already_rejected_val: float | None = None,
+    max_usd: float | None = None,
+) -> float:
+    """Step strictly above Deriv's formatted lower bound if the exact bound was already rejected."""
+    lim = round(float(limit_usd), 2)
+    if already_rejected_val is not None and round(float(already_rejected_val), 2) >= lim - 1e-9:
+        cand = round(lim + 0.01, 2)
+    else:
+        cand = lim
+    if max_usd is not None and max_usd > 0:
+        cand = min(cand, round(float(max_usd), 2))
+    return round(cand, 2)
 
 
 def _is_terminal_closed_error(err_code: str, err_msg: str) -> bool:
@@ -273,6 +426,9 @@ class DerivMultiplierExecutor:
         self._poc_cache: dict[str, dict[str, Any]] = {}
         self._buy_price_cache: dict[str, float] = {}
         self._commission_rate_cache: dict[tuple[str, int], float] = {}
+        self._max_sl_ratio_cache: dict[tuple[str, int], float] = {}
+        self._stake_bounds_cache: dict[tuple[str, int], tuple[float | None, float | None]] = {}
+        self._last_proposal_error: ProposalError | None = None
         self._closing_contracts: set[str] = set()
         self._closed_contracts: dict[str, SellReceipt] = {}
         self._contract_close_locks: dict[str, asyncio.Lock] = {}
@@ -655,6 +811,52 @@ class DerivMultiplierExecutor:
             native_tp_usd=native_tp,
         )
 
+    def get_effective_stake_bounds(self, symbol: str, multiplier: int) -> tuple[float | None, float | None]:
+        """Return cached broker `(min_stake, max_stake)` tightened by live account balance if known."""
+        min_s, max_s = self._stake_bounds_cache.get((symbol, int(multiplier)), (None, None))
+        if self.account_balance is not None and self.account_balance > 0:
+            bal_cap = math.floor(float(self.account_balance) * 100.0) / 100.0
+            if max_s is None or bal_cap < max_s:
+                if min_s is None or bal_cap >= min_s:
+                    max_s = bal_cap
+        return min_s, max_s
+
+    def _update_stake_bounds_cache(
+        self,
+        symbol: str,
+        multiplier: int,
+        *,
+        min_stake: float | None = None,
+        max_stake: float | None = None,
+    ) -> None:
+        key = (symbol, int(multiplier))
+        cur_min, cur_max = self._stake_bounds_cache.get(key, (None, None))
+        new_min = min_stake if (min_stake is not None and min_stake > 0) else cur_min
+        new_max = max_stake if (max_stake is not None and max_stake > 0) else cur_max
+        if new_min is not None or new_max is not None:
+            self._stake_bounds_cache[key] = (new_min, new_max)
+            if self.multiplier_specs is not None:
+                spec = self.multiplier_specs.get(symbol)
+                if spec is not None:
+                    if new_min is not None and (spec.min_stake is None or new_min > spec.min_stake):
+                        spec.min_stake = round(float(new_min), 2)
+                    if new_max is not None and (spec.max_stake is None or new_max < spec.max_stake):
+                        spec.max_stake = round(float(new_max), 2)
+
+    def _record_quote_limits(self, symbol: str, multiplier: int, stake: float, quote: ProposalQuote) -> None:
+        mult_i = int(multiplier)
+        if stake > 0 and quote.commission_usd > 0:
+            self._commission_rate_cache[(symbol, mult_i)] = quote.commission_usd / stake
+        if stake > 0 and quote.max_sl_usd is not None and quote.max_sl_usd > 0:
+            self._max_sl_ratio_cache[(symbol, mult_i)] = float(quote.max_sl_usd) / float(stake)
+        if quote.min_stake is not None or quote.max_stake is not None:
+            self._update_stake_bounds_cache(
+                symbol,
+                mult_i,
+                min_stake=quote.min_stake,
+                max_stake=quote.max_stake,
+            )
+
     async def request_proposal(
         self,
         *,
@@ -685,17 +887,348 @@ class DerivMultiplierExecutor:
         resp = await self.send_rpc(payload)
         if "error" in resp:
             err = resp["error"]
-            return None, str(err.get("message") or err.get("code") or "proposal error")
+            perr = parse_deriv_validation_error(err if isinstance(err, dict) else str(err))
+            self._last_proposal_error = perr
+            return None, perr.message
         if "proposal" not in resp or "id" not in resp["proposal"]:
+            self._last_proposal_error = ProposalError(message="Proposal response missing id")
             return None, "Proposal response missing id"
+        self._last_proposal_error = None
         quote = self._parse_proposal(
             resp,
             sl_req=limit_order.get("stop_loss"),
             tp_req=limit_order.get("take_profit"),
         )
-        if stake > 0 and quote.commission_usd > 0:
-            self._commission_rate_cache[(symbol, int(multiplier))] = quote.commission_usd / stake
+        self._record_quote_limits(symbol, int(multiplier), stake, quote)
         return quote, ""
+
+    def _pick_accepted_multiplier(self, current_mult: int, accepted: list[int]) -> int | None:
+        if not accepted:
+            return None
+        higher = [m for m in accepted if m >= current_mult]
+        if higher:
+            return higher[0]
+        lower = [m for m in accepted if m < current_mult]
+        return lower[-1] if lower else None
+
+    async def _negotiate_proposal(
+        self,
+        *,
+        symbol: str,
+        contract_type: str,
+        stake: float,
+        multiplier: int,
+        entry_price: float,
+        sl_distance: float,
+        tp_distance: float | None,
+        eff_min_rr: float,
+        est_comm: float = 0.0,
+        sl_usd: float | None = None,
+        tp_usd: float | None = None,
+        max_attempts: int = 5,
+    ) -> tuple[ProposalQuote | None, float, int, float | None, float | None, str]:
+        """
+        Negotiate a valid Deriv proposal while automatically handling broker-enforced
+        `stop_loss`, `take_profit`, `amount` (stake), and `multiplier` limits (including
+        Deriv's IEEE-754 fractional stop-out boundary bug like `11.50 * 0.60 = 6.90 -> 6.89`).
+        """
+        orig_stake = round(float(stake), 2)
+        stake_r = orig_stake
+        mult_i = int(multiplier)
+        max_auto_stake = round(max(orig_stake * 2.5, float(self.exec_cfg.base_stake_usd) * 2.0), 2)
+
+        known_min_stake, known_max_stake = self.get_effective_stake_bounds(symbol, mult_i)
+        known_min_sl: float | None = None
+        known_max_sl: float | None = None
+        known_min_tp: float | None = None
+        known_max_tp: float | None = None
+        probed_bare = False
+        last_err = ""
+
+        # Apply cached stake bounds before attempt #1
+        if known_max_stake is not None and stake_r > known_max_stake:
+            stake_r = safe_upper_bound_usd(known_max_stake, min_usd=known_min_stake or 0.01)
+        if known_min_stake is not None and stake_r < known_min_stake:
+            if known_min_stake > max_auto_stake:
+                return (
+                    None,
+                    stake_r,
+                    mult_i,
+                    sl_usd,
+                    tp_usd,
+                    f"Required min stake ${known_min_stake:.2f} exceeds auto-adjust cap ${max_auto_stake:.2f}",
+                )
+            stake_r = round(float(known_min_stake), 2)
+
+        if sl_usd is None and tp_usd is None:
+            cached_ratio = self._max_sl_ratio_cache.get((symbol, mult_i))
+            cached_max_sl = (
+                safe_upper_bound_usd(round(stake_r * cached_ratio, 2), reference_cap=stake_r)
+                if (cached_ratio is not None and cached_ratio > 0)
+                else None
+            )
+            if cached_max_sl is not None:
+                known_max_sl = round(stake_r * cached_ratio, 2)
+            sl_usd, tp_usd = compute_multiplier_limit_orders(
+                stake_usd=stake_r,
+                multiplier=mult_i,
+                entry_price=entry_price,
+                sl_distance=sl_distance,
+                tp_distance=tp_distance,
+                commission_usd=est_comm,
+                max_sl_usd=cached_max_sl,
+            )
+            # Always attach broker-side stop_loss cap on live/demo Multiplier contracts
+            if sl_usd is None:
+                sl_usd = cached_max_sl if cached_max_sl is not None else stake_r
+        elif sl_usd is not None:
+            cached_ratio = self._max_sl_ratio_cache.get((symbol, mult_i))
+            if cached_ratio is not None and cached_ratio > 0:
+                cached_max_sl = safe_upper_bound_usd(round(stake_r * cached_ratio, 2), reference_cap=stake_r)
+                if sl_usd > cached_max_sl:
+                    sl_usd = cached_max_sl
+
+        def _recompute_limits(ref_spot: float, comm_val: float, *, hi_sl_override: float | None = None) -> tuple[float | None, float | None]:
+            hi_sl = hi_sl_override
+            if hi_sl is None and known_max_sl is not None and known_max_sl > 0:
+                hi_sl = safe_upper_bound_usd(known_max_sl, reference_cap=stake_r, min_usd=known_min_sl or 0.01)
+            new_sl, new_tp = compute_multiplier_limit_orders(
+                stake_usd=stake_r,
+                multiplier=mult_i,
+                entry_price=ref_spot,
+                sl_distance=sl_distance,
+                tp_distance=tp_distance,
+                commission_usd=comm_val,
+                min_sl_usd=known_min_sl,
+                max_sl_usd=hi_sl,
+                min_tp_usd=known_min_tp,
+                max_tp_usd=known_max_tp,
+            )
+            if new_sl is None:
+                new_sl = hi_sl if hi_sl is not None else stake_r
+            return new_sl, new_tp
+
+        for attempt in range(max_attempts):
+            quote, err = await self.request_proposal(
+                symbol=symbol,
+                contract_type=contract_type,
+                stake=stake_r,
+                multiplier=mult_i,
+                stop_loss_usd=sl_usd,
+                take_profit_usd=tp_usd,
+            )
+            if quote is not None:
+                return quote, stake_r, mult_i, sl_usd, tp_usd, ""
+
+            last_err = err
+            perr = (
+                self._last_proposal_error
+                if (self._last_proposal_error is not None and self._last_proposal_error.message == err)
+                else parse_deriv_validation_error(err)
+            )
+            if attempt + 1 >= max_attempts:
+                break
+
+            adjusted = False
+            # 1) Accepted multiplier negotiation
+            if perr.field == "multiplier" and perr.accepted_multipliers:
+                new_mult = self._pick_accepted_multiplier(mult_i, perr.accepted_multipliers)
+                if new_mult is not None and new_mult != mult_i:
+                    logger.info(
+                        "[%s] Auto-adjusted multiplier x%d -> x%d per Deriv limit (%s)",
+                        symbol,
+                        mult_i,
+                        new_mult,
+                        perr.message,
+                    )
+                    mult_i = new_mult
+                    known_min_sl = known_max_sl = known_min_tp = known_max_tp = None
+                    est_comm = stake_r * self._commission_rate_cache.get((symbol, mult_i), 0.0)
+                    sl_usd, tp_usd = _recompute_limits(entry_price, est_comm)
+                    adjusted = True
+
+            # 2) Stake (`amount`) negotiation
+            elif perr.field == "amount" and perr.bound_type in ("min", "max", "range"):
+                new_stake = stake_r
+                if perr.bound_max is not None and stake_r >= perr.bound_max - 1e-9:
+                    new_stake = safe_upper_bound_usd(
+                        perr.bound_max,
+                        already_rejected_val=stake_r,
+                        min_usd=known_min_stake or 0.01,
+                    )
+                    known_max_stake = new_stake
+                    self._update_stake_bounds_cache(symbol, mult_i, max_stake=new_stake)
+                elif perr.bound_min is not None and stake_r <= perr.bound_min + 1e-9:
+                    cand = safe_lower_bound_usd(
+                        perr.bound_min,
+                        already_rejected_val=stake_r,
+                        max_usd=known_max_stake,
+                    )
+                    if cand > max_auto_stake:
+                        logger.warning(
+                            "[%s] Required min stake $%.2f exceeds safety cap $%.2f (%s); aborting ticket.",
+                            symbol,
+                            cand,
+                            max_auto_stake,
+                            perr.message,
+                        )
+                        return None, stake_r, mult_i, sl_usd, tp_usd, perr.message
+                    new_stake = cand
+                    known_min_stake = new_stake
+                    self._update_stake_bounds_cache(symbol, mult_i, min_stake=new_stake)
+                if new_stake != stake_r and new_stake > 0:
+                    logger.info(
+                        "[%s] Auto-adjusted stake $%.2f -> $%.2f per Deriv limit (%s)",
+                        symbol,
+                        stake_r,
+                        new_stake,
+                        perr.message,
+                    )
+                    stake_r = new_stake
+                    known_max_sl = None
+                    est_comm = stake_r * self._commission_rate_cache.get((symbol, mult_i), 0.0)
+                    sl_usd, tp_usd = _recompute_limits(entry_price, est_comm)
+                    adjusted = True
+
+            # 3) Stop-loss negotiation (handles Deriv IEEE-754 6.90 -> 6.89 boundary bug)
+            elif perr.field == "stop_loss" and perr.bound_type in ("min", "max", "range"):
+                new_sl = sl_usd
+                if perr.bound_max is not None and (sl_usd is None or sl_usd >= perr.bound_max - 1e-9):
+                    known_max_sl = float(perr.bound_max)
+                    if stake_r > 0:
+                        self._max_sl_ratio_cache[(symbol, mult_i)] = known_max_sl / stake_r
+                    new_sl = safe_upper_bound_usd(
+                        perr.bound_max,
+                        reference_cap=stake_r,
+                        already_rejected_val=sl_usd,
+                        min_usd=known_min_sl or 0.01,
+                    )
+                elif perr.bound_min is not None and (sl_usd is None or sl_usd <= perr.bound_min + 1e-9):
+                    known_min_sl = float(perr.bound_min)
+                    new_sl = safe_lower_bound_usd(
+                        perr.bound_min,
+                        already_rejected_val=sl_usd,
+                        max_usd=known_max_sl or stake_r,
+                    )
+                if new_sl is not None and new_sl != sl_usd:
+                    logger.info(
+                        "[%s] Auto-adjusted stop_loss $%s -> $%.2f per Deriv limit (%s)",
+                        symbol,
+                        f"{sl_usd:.2f}" if sl_usd is not None else "NONE",
+                        new_sl,
+                        perr.message,
+                    )
+                    sl_usd = new_sl
+                    adjusted = True
+
+            # 4) Take-profit negotiation
+            elif perr.field == "take_profit" and perr.bound_type in ("min", "max", "range"):
+                new_tp = tp_usd
+                if perr.bound_max is not None and (tp_usd is None or tp_usd >= perr.bound_max - 1e-9):
+                    known_max_tp = float(perr.bound_max)
+                    new_tp = safe_upper_bound_usd(
+                        perr.bound_max,
+                        already_rejected_val=tp_usd,
+                        min_usd=known_min_tp or 0.10,
+                    )
+                elif perr.bound_min is not None and (tp_usd is None or tp_usd <= perr.bound_min + 1e-9):
+                    known_min_tp = float(perr.bound_min)
+                    new_tp = safe_lower_bound_usd(
+                        perr.bound_min,
+                        already_rejected_val=tp_usd,
+                        max_usd=known_max_tp,
+                    )
+                if new_tp is not None and new_tp != tp_usd:
+                    logger.info(
+                        "[%s] Auto-adjusted take_profit $%s -> $%.2f per Deriv limit (%s)",
+                        symbol,
+                        f"{tp_usd:.2f}" if tp_usd is not None else "NONE",
+                        new_tp,
+                        perr.message,
+                    )
+                    tp_usd = new_tp
+                    adjusted = True
+
+            if adjusted:
+                continue
+
+            # 5) Bare probe fallback (once) to read exact validation_params & commission directly
+            if not probed_bare and (sl_usd is not None or tp_usd is not None):
+                probed_bare = True
+                logger.debug("[%s] Proposal rejected (%s); probing validation_params", symbol, err)
+                probe, probe_err = await self.request_proposal(
+                    symbol=symbol,
+                    contract_type=contract_type,
+                    stake=stake_r,
+                    multiplier=mult_i,
+                )
+                if probe is None:
+                    pb_err = (
+                        self._last_proposal_error
+                        if (self._last_proposal_error is not None and self._last_proposal_error.message == probe_err)
+                        else parse_deriv_validation_error(probe_err)
+                    )
+                    if pb_err.field == "multiplier" and pb_err.accepted_multipliers:
+                        new_mult = self._pick_accepted_multiplier(mult_i, pb_err.accepted_multipliers)
+                        if new_mult is not None and new_mult != mult_i:
+                            logger.info("[%s] Auto-adjusted multiplier x%d -> x%d from probe", symbol, mult_i, new_mult)
+                            mult_i = new_mult
+                            sl_usd, tp_usd = _recompute_limits(entry_price, est_comm)
+                            continue
+                    elif pb_err.field == "amount" and pb_err.bound_type in ("min", "max", "range"):
+                        if pb_err.bound_max is not None and stake_r >= pb_err.bound_max - 1e-9:
+                            stake_r = safe_upper_bound_usd(pb_err.bound_max, already_rejected_val=stake_r)
+                            known_max_stake = stake_r
+                            self._update_stake_bounds_cache(symbol, mult_i, max_stake=stake_r)
+                            sl_usd, tp_usd = _recompute_limits(entry_price, est_comm)
+                            continue
+                        if pb_err.bound_min is not None and stake_r <= pb_err.bound_min + 1e-9:
+                            cand = safe_lower_bound_usd(pb_err.bound_min, already_rejected_val=stake_r)
+                            if cand <= max_auto_stake:
+                                stake_r = cand
+                                known_min_stake = stake_r
+                                self._update_stake_bounds_cache(symbol, mult_i, min_stake=stake_r)
+                                sl_usd, tp_usd = _recompute_limits(entry_price, est_comm)
+                                continue
+                    return None, stake_r, mult_i, sl_usd, tp_usd, probe_err or err
+
+                known_min_sl = probe.min_sl_usd
+                known_max_sl = probe.max_sl_usd
+                known_min_tp = probe.min_tp_usd
+                known_max_tp = probe.max_tp_usd
+                est_comm = probe.commission_usd
+                safe_hi_sl = (
+                    safe_upper_bound_usd(
+                        probe.max_sl_usd,
+                        reference_cap=stake_r,
+                        min_usd=probe.min_sl_usd or 0.01,
+                    )
+                    if (probe.max_sl_usd is not None and probe.max_sl_usd > 0)
+                    else None
+                )
+                sl_usd, tp_usd = _recompute_limits(probe.spot or entry_price, est_comm, hi_sl_override=safe_hi_sl)
+                ok_rr, adj_tp, rr_reason = validate_or_recalc_multiplier_limit_orders(
+                    stake_usd=stake_r,
+                    multiplier=mult_i,
+                    entry_price=probe.spot or entry_price,
+                    sl_distance=sl_distance,
+                    tp_distance=tp_distance,
+                    commission_usd=probe.commission_usd,
+                    sl_usd=sl_usd,
+                    tp_usd=tp_usd,
+                    min_rr_ratio=eff_min_rr,
+                    min_tp_usd=probe.min_tp_usd,
+                    max_tp_usd=probe.max_tp_usd,
+                )
+                if not ok_rr:
+                    logger.warning("[%s] Pre-order R:R/commission sanity guard rejected ticket: %s", symbol, rr_reason)
+                    return None, stake_r, mult_i, sl_usd, tp_usd, f"RR_GUARD:{rr_reason}"
+                tp_usd = adj_tp
+                continue
+
+            break
+
+        return None, stake_r, mult_i, sl_usd, tp_usd, last_err
 
     async def open_multiplier_order(
         self,
@@ -719,101 +1252,46 @@ class DerivMultiplierExecutor:
 
         contract_type = "MULTUP" if direction.upper() == "BUY" else "MULTDOWN"
         stake_r = round(float(stake), 2)
+        mult_i = int(multiplier)
         eff_min_rr = self.exec_cfg.min_multiplier_rr_ratio if min_rr_ratio is None else float(min_rr_ratio)
-        est_comm = stake_r * self._commission_rate_cache.get((symbol, int(multiplier)), 0.0)
+        est_comm = stake_r * self._commission_rate_cache.get((symbol, mult_i), 0.0)
 
-        sl_usd, tp_usd = compute_multiplier_limit_orders(
-            stake_usd=stake_r,
-            multiplier=int(multiplier),
-            entry_price=entry_price,
-            sl_distance=sl_distance,
-            tp_distance=tp_distance,
-            commission_usd=est_comm,
-        )
-        # Always attach broker-side stop_loss cap on live/demo Multiplier contracts
-        if sl_usd is None:
-            sl_usd = stake_r
-
-        quote, err = await self.request_proposal(
+        quote, stake_r, mult_i, _req_sl, _req_tp, err = await self._negotiate_proposal(
             symbol=symbol,
             contract_type=contract_type,
             stake=stake_r,
-            multiplier=int(multiplier),
-            stop_loss_usd=sl_usd,
-            take_profit_usd=tp_usd,
+            multiplier=mult_i,
+            entry_price=entry_price,
+            sl_distance=sl_distance,
+            tp_distance=tp_distance,
+            eff_min_rr=eff_min_rr,
+            est_comm=est_comm,
         )
-
-        # If limit_order validation rejected the initial estimate, probe bare proposal for exact bounds and retry once
-        if quote is None and (sl_usd is not None or tp_usd is not None):
-            logger.debug("[%s] Initial proposal rejected (%s); probing validation_params", symbol, err)
-            probe, probe_err = await self.request_proposal(
-                symbol=symbol,
-                contract_type=contract_type,
-                stake=stake_r,
-                multiplier=int(multiplier),
-            )
-            if probe is None:
-                logger.error("[%s] Deriv proposal failed: %s", symbol, probe_err or err)
-                return None
-            sl_usd, tp_usd = compute_multiplier_limit_orders(
-                stake_usd=stake_r,
-                multiplier=int(multiplier),
-                entry_price=probe.spot or entry_price,
-                sl_distance=sl_distance,
-                tp_distance=tp_distance,
-                commission_usd=probe.commission_usd,
-                min_sl_usd=probe.min_sl_usd,
-                max_sl_usd=probe.max_sl_usd,
-                min_tp_usd=probe.min_tp_usd,
-                max_tp_usd=probe.max_tp_usd,
-            )
-            if sl_usd is None:
-                sl_usd = min(stake_r, probe.max_sl_usd) if (probe.max_sl_usd and probe.max_sl_usd > 0) else stake_r
-            ok_rr, adj_tp, rr_reason = validate_or_recalc_multiplier_limit_orders(
-                stake_usd=stake_r,
-                multiplier=int(multiplier),
-                entry_price=probe.spot or entry_price,
-                sl_distance=sl_distance,
-                tp_distance=tp_distance,
-                commission_usd=probe.commission_usd,
-                sl_usd=sl_usd,
-                tp_usd=tp_usd,
-                min_rr_ratio=eff_min_rr,
-                min_tp_usd=probe.min_tp_usd,
-                max_tp_usd=probe.max_tp_usd,
-            )
-            if not ok_rr:
-                logger.warning("[%s] Pre-order R:R/commission sanity guard rejected ticket: %s", symbol, rr_reason)
-                return None
-            tp_usd = adj_tp
-            quote, err = await self.request_proposal(
-                symbol=symbol,
-                contract_type=contract_type,
-                stake=stake_r,
-                multiplier=int(multiplier),
-                stop_loss_usd=sl_usd,
-                take_profit_usd=tp_usd,
-            )
-
         if quote is None:
-            logger.error("[%s] Deriv proposal rejected: %s", symbol, err)
+            if not str(err).startswith("RR_GUARD:"):
+                logger.error("[%s] Deriv proposal rejected: %s", symbol, err)
             return None
 
         # Pre-order R:R & commission sanity check against the actual quoted commission
         ref_spot = quote.spot or entry_price
-        eff_sl = quote.native_sl_usd if quote.native_sl_usd is not None else sl_usd
-        eff_tp = quote.native_tp_usd if quote.native_tp_usd is not None else tp_usd
+        eff_sl = quote.native_sl_usd if quote.native_sl_usd is not None else _req_sl
+        eff_tp = quote.native_tp_usd if quote.native_tp_usd is not None else _req_tp
+        safe_hi_sl = (
+            safe_upper_bound_usd(quote.max_sl_usd, reference_cap=stake_r, min_usd=quote.min_sl_usd or 0.01)
+            if (quote.max_sl_usd is not None and quote.max_sl_usd > 0)
+            else None
+        )
         needs_requote = False
         if est_comm <= 0.0 and quote.commission_usd > 0.0 and sl_distance > 0.0:
             re_sl, re_tp = compute_multiplier_limit_orders(
                 stake_usd=stake_r,
-                multiplier=int(multiplier),
+                multiplier=mult_i,
                 entry_price=ref_spot,
                 sl_distance=sl_distance,
                 tp_distance=tp_distance,
                 commission_usd=quote.commission_usd,
                 min_sl_usd=quote.min_sl_usd,
-                max_sl_usd=quote.max_sl_usd,
+                max_sl_usd=safe_hi_sl,
                 min_tp_usd=quote.min_tp_usd,
                 max_tp_usd=quote.max_tp_usd,
             )
@@ -823,7 +1301,7 @@ class DerivMultiplierExecutor:
 
         ok_rr, adj_tp, rr_reason = validate_or_recalc_multiplier_limit_orders(
             stake_usd=stake_r,
-            multiplier=int(multiplier),
+            multiplier=mult_i,
             entry_price=ref_spot,
             sl_distance=sl_distance,
             tp_distance=tp_distance,
@@ -842,20 +1320,26 @@ class DerivMultiplierExecutor:
             needs_requote = True
 
         if needs_requote:
-            requote, re_err = await self.request_proposal(
+            requote, stake_r, mult_i, _, _, re_err = await self._negotiate_proposal(
                 symbol=symbol,
                 contract_type=contract_type,
                 stake=stake_r,
-                multiplier=int(multiplier),
-                stop_loss_usd=eff_sl,
-                take_profit_usd=eff_tp,
+                multiplier=mult_i,
+                entry_price=ref_spot,
+                sl_distance=sl_distance,
+                tp_distance=tp_distance,
+                eff_min_rr=eff_min_rr,
+                est_comm=quote.commission_usd,
+                sl_usd=eff_sl,
+                tp_usd=eff_tp,
             )
             if requote is None:
-                logger.warning("[%s] Sanity-adjusted proposal rejected: %s", symbol, re_err)
+                if not str(re_err).startswith("RR_GUARD:"):
+                    logger.warning("[%s] Sanity-adjusted proposal rejected: %s", symbol, re_err)
                 return None
             ok_rr2, _, rr_reason2 = validate_or_recalc_multiplier_limit_orders(
                 stake_usd=stake_r,
-                multiplier=int(multiplier),
+                multiplier=mult_i,
                 entry_price=requote.spot or ref_spot,
                 sl_distance=sl_distance,
                 tp_distance=tp_distance,
@@ -903,7 +1387,7 @@ class DerivMultiplierExecutor:
             proposal_id=quote.proposal_id,
             symbol=symbol,
             contract_type=contract_type,
-            multiplier=int(multiplier),
+            multiplier=mult_i,
             stake_usd=stake_r,
             buy_price=buy_price,
             entry_spot=float(entry_spot),
@@ -978,7 +1462,59 @@ class DerivMultiplierExecutor:
             return False, str(exc)
 
         if "error" in resp:
-            err_msg = str(resp["error"].get("message") or resp["error"].get("code") or "contract_update failed")
+            err_obj = resp["error"] if isinstance(resp["error"], dict) else str(resp["error"])
+            perr = parse_deriv_validation_error(err_obj)
+            retry_lo: dict[str, float | None] | None = None
+            if (
+                perr.field == "stop_loss"
+                and perr.bound_type in ("max", "range")
+                and perr.bound_max is not None
+                and "stop_loss" in limit_order
+                and limit_order["stop_loss"] is not None
+                and limit_order["stop_loss"] >= perr.bound_max - 1e-9
+            ):
+                adj_sl = safe_upper_bound_usd(perr.bound_max, already_rejected_val=limit_order["stop_loss"])
+                if adj_sl != limit_order["stop_loss"]:
+                    retry_lo = {**limit_order, "stop_loss": adj_sl}
+            elif (
+                perr.field == "take_profit"
+                and perr.bound_type in ("max", "min", "range")
+                and "take_profit" in limit_order
+                and limit_order["take_profit"] is not None
+            ):
+                cur_tp = limit_order["take_profit"]
+                if perr.bound_max is not None and cur_tp >= perr.bound_max - 1e-9:
+                    adj_tp = safe_upper_bound_usd(perr.bound_max, already_rejected_val=cur_tp, min_usd=0.10)
+                    if adj_tp != cur_tp:
+                        retry_lo = {**limit_order, "take_profit": adj_tp}
+                elif perr.bound_min is not None and cur_tp <= perr.bound_min + 1e-9:
+                    adj_tp = safe_lower_bound_usd(perr.bound_min, already_rejected_val=cur_tp)
+                    if adj_tp != cur_tp:
+                        retry_lo = {**limit_order, "take_profit": adj_tp}
+
+            if retry_lo is not None:
+                logger.info(
+                    "[MULT-EXEC] Retrying contract_update (cid=%s) with adjusted limit_order=%s after '%s'",
+                    contract_id,
+                    retry_lo,
+                    perr.message,
+                )
+                try:
+                    resp2 = await self.send_rpc(
+                        {
+                            "contract_update": 1,
+                            "contract_id": int(contract_id),
+                            "limit_order": retry_lo,
+                        }
+                    )
+                except Exception as exc:
+                    return False, str(exc)
+                if "error" not in resp2:
+                    logger.info("[MULT-EXEC] contract_update OK (cid=%s, limit_order=%s)", contract_id, retry_lo)
+                    return True, ""
+                perr = parse_deriv_validation_error(resp2["error"] if isinstance(resp2["error"], dict) else str(resp2["error"]))
+
+            err_msg = perr.message or "contract_update failed"
             logger.debug("[MULT-EXEC] contract_update rejected (cid=%s): %s", contract_id, err_msg)
             return False, err_msg
         logger.info("[MULT-EXEC] contract_update OK (cid=%s, limit_order=%s)", contract_id, limit_order)
