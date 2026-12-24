@@ -1,6 +1,6 @@
 {
   "active_version": "validated_v4_net",
   "previous_version": "baseline_v1",
-  "staged_mode": "slippage_aware_v4_net_mtf",
-  "activated_at": "2026-12-24T14:29:07.324152+00:00"
+  "staged_mode": "positive_only_36_v4_net",
+  "activated_at": "2026-12-24T15:04:43.074559+00:00"
 }

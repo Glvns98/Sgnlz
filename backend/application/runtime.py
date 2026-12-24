@@ -29,6 +29,11 @@ from backend.core.models import (
 )
 from backend.execution.multiplier_executor import DerivMultiplierExecutor
 from backend.market_data.deriv_pool import DerivMarketDataPool
+from backend.market_data.discovery import (
+    get_active_positive_symbols,
+    has_tiered_profiles,
+    is_symbol_active_in_profile,
+)
 from backend.market_data.multiplier_specs import MultiplierSpecStore, load_confirmed_v3_symbols
 from backend.monitoring.health import SupervisedTaskManager, SystemHealthMonitor
 from backend.notifications.events import (
@@ -144,6 +149,10 @@ class PirateRuntime:
         return px, trail
 
     async def _on_closed_candle(self, symbol: str, candle: Candle, snap: IndicatorSnapshot) -> None:
+        if self.settings.deriv.only_positive_profiles and not is_symbol_active_in_profile(
+            symbol, self.presets
+        ):
+            return
         meta = self.market_pool.instruments.get(symbol)
         if not meta:
             return
@@ -393,8 +402,16 @@ class PirateRuntime:
             except (OSError, json.JSONDecodeError):
                 checksum = "err"
         logs_cfg = f"{self.settings.logging.text_log_path},{self.settings.logging.json_log_path}"
+        pos_a, pos_b, pos_c_plus, excluded = get_active_positive_symbols(self.presets)
+        if self.settings.deriv.only_positive_profiles and has_tiered_profiles(self.presets):
+            universe_str = (
+                f"ActiveUniverse={len(pos_a) + len(pos_b) + len(pos_c_plus)} "
+                f"(A={len(pos_a)} B={len(pos_b)} C+={len(pos_c_plus)} | Excluded={len(excluded)})"
+            )
+        else:
+            universe_str = f"ActiveUniverse=ALL ({len(overrides)})"
         logger.info(
-            "[STARTUP] Profile=%s | Checksum=%s | Overrides=%d (A=%d B=%d C=%d) | LoadErrors=%d | Mode=%s | TierGate=%s | TierBLive=%s | BaseStake=$%.2f | MinRR=%.2f | Bridge=%s:%d | Restored=%d | DB=%s | Logs=%s",
+            "[STARTUP] Profile=%s | Checksum=%s | Overrides=%d (A=%d B=%d C=%d) | LoadErrors=%d | %s | PositiveOnly=%s | Mode=%s | TierGate=%s | TierBLive=%s | BaseStake=$%.2f | MinRR=%.2f | Bridge=%s:%d | Restored=%d | DB=%s | Logs=%s",
             profile,
             checksum,
             len(overrides),
@@ -402,6 +419,8 @@ class PirateRuntime:
             tier_b,
             tier_c,
             load_errs,
+            universe_str,
+            self.settings.deriv.only_positive_profiles,
             self.settings.execution.mode.value,
             self.settings.execution.trade_only_confirmed_v3,
             self.settings.execution.execute_tier_b_live,
@@ -542,6 +561,22 @@ class PirateRuntime:
             raise RuntimeError("Configuration validation failed: " + "; ".join(errors))
 
         restored = self.position_mgr.restore_open_positions()
+        if self.settings.deriv.only_positive_profiles and has_tiered_profiles(self.presets):
+            pruned = 0
+            for pos in list(self.position_mgr.get_open_snapshot()):
+                if not pos.is_live_execution and not is_symbol_active_in_profile(
+                    pos.symbol, self.presets
+                ):
+                    await self.position_mgr.close_position_by_id(
+                        pos.position_id,
+                        reason="Pruned excluded negative-OOS symbol",
+                    )
+                    pruned += 1
+            if pruned:
+                logger.info(
+                    "Pruned %d open PAPER shadow position(s) on excluded negative-OOS symbols.",
+                    pruned,
+                )
         self._log_startup_manifest(restored)
         self.record_event("INFO", "runtime", f"Pirate AMTS v6 robot started (restored {restored} open positions)")
         self.notif_router.start()

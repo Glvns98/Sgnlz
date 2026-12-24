@@ -68,6 +68,7 @@ class DerivSettings(BaseModel):
     currency: str = "USD"
     multiplier: int = 100
     custom_symbols: str = ""
+    only_positive_profiles: bool = True
     max_symbols: int = 150
     ws_pool_size: int = 5
     history_bars: int = 1000
@@ -382,6 +383,7 @@ def load_settings(
             currency=os.getenv("DERIV_CURRENCY", "USD").strip().upper(),
             multiplier=int(os.getenv("DERIV_MULTIPLIER", "100")),
             custom_symbols=os.getenv("DERIV_SYMBOLS", "").strip(),
+            only_positive_profiles=_bool("ONLY_POSITIVE_PROFILES", True),
             max_symbols=int(os.getenv("MAX_SYMBOLS", "150")),
             ws_pool_size=int(os.getenv("WS_POOL_SIZE", "5")),
             history_bars=int(os.getenv("HISTORY_BARS", "1000")),

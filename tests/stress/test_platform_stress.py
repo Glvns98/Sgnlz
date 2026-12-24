@@ -162,6 +162,7 @@ async def test_mock_ws_disconnect_and_automatic_recovery(start_app) -> None:
         subscribe_global_pace_sec=0.01,
         reconnect_base_sec=0.05,
         reconnect_max_sec=0.1,
+        only_positive_profiles=False,
     )
 
     async def on_closed(_sym: str, bar: Candle, _snap) -> None:

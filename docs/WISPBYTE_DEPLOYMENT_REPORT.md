@@ -1,10 +1,11 @@
 # Pirate AMTS v6 — Wispbyte Production Deployment Runbook (`validated_v4_net`)
 
 **Target:** Wispbyte Free Tier (`FREE-EU-RO-25` · `35% CPU` · `512 MB RAM` · `1024 MB Disk`)  
-**Active Profile:** `validated_v4_net` (`94` independent symbol profiles, checksum verified at build/boot)  
+**Active Profile:** `validated_v4_net` (`94` evaluated profiles; **`ONLY_POSITIVE_PROFILES=true`** locks the live bot to **`36`** positive-OOS symbols only — `58` chronic losers completely shut off)  
 **Split-Mode Architecture:**
-- **`TIER_A` (11 symbols):** Live **`DERIV_MULTIPLIER_DEMO`** execution (`stake_capped_sl`, broker-side SL/TP, idempotent close lock, R:R sanity guard).
-- **`TIER_B` (12 symbols) + `TIER_C` (71 symbols) = 83 symbols:** Active **`SIGNAL_AND_PAPER`** shadow tracking — every signal, virtual entry, SL/BE/Partial/Runner/Trail milestone, and R-multiple is persisted to SQLite and logged without risking demo margin.
+- **`TIER_A` (12 symbols):** Live **`DERIV_MULTIPLIER_DEMO`** execution (`stake_capped_sl`, ATR-aware multiplier sizing, 12% commission cap, broker-side SL/TP, idempotent close lock, R:R sanity guard).
+- **`TIER_B` (17 symbols) + `TIER_C+` positive watchlist (7 symbols) = 24 symbols:** Active **`SIGNAL_AND_PAPER`** shadow tracking — signals, alerts, virtual fills/exits, and R-multiples tracked with zero DEMO margin risk.
+- **Excluded (58 chronic losers):** Completely excluded from WebSocket streaming, candle building, signals, notifications, shadow tracking, and live execution.
 - **Market-Physics Symmetry:** `0` non-`CRASH_BOOM` one-sided directional locks (`allowed_directions="BOTH"` on Volatility, Step, Jump, Range Break, and Forex/Metals/OTC).
 - **Phase 1 Production Fixes Active:** Pre-order Multiplier R:R sanity guard (`MIN_MULTIPLIER_RR_RATIO=1.0`), active open-position watchdog (`OTC_AS51`), idempotent contract close lock (zero duplicate `sell` spam), broker-side SL/TP attachment & restart sync, closed-market reopen-time cache (kills 87% WS spam), and `BRIDGE_HOST=127.0.0.1` loopback security binding.
 

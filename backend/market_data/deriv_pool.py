@@ -469,6 +469,7 @@ class DerivMarketDataPool:
             self.presets,
             max_symbols=self.cfg.max_symbols,
             custom_symbols=self.cfg.custom_symbols,
+            only_positive_profiles=self.cfg.only_positive_profiles,
         )
         remaining_slots = max(0, self.cfg.max_symbols - len(self.instruments))
         new_metas = [m for m in metas if m.symbol not in self.instruments][:remaining_slots]
@@ -547,6 +548,7 @@ class DerivMarketDataPool:
                     self.presets,
                     max_symbols=self.cfg.max_symbols,
                     custom_symbols=self.cfg.custom_symbols,
+                    only_positive_profiles=self.cfg.only_positive_profiles,
                 )
                 if not metas:
                     raise RuntimeError("Deriv returned zero open symbols")

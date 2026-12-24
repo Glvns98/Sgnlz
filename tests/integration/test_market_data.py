@@ -142,6 +142,7 @@ async def test_mock_deriv_ws_discovery_streaming_and_error_isolation(start_app) 
         history_bars=25,
         subscribe_global_pace_sec=0.01,
         ping_interval_sec=5.0,
+        only_positive_profiles=False,
     )
     pool = DerivMarketDataPool(cfg, reg, on_closed_candle=on_closed)
     task = asyncio.create_task(pool.run_forever())
@@ -223,6 +224,7 @@ async def test_shard_retries_unsubscribed_symbol_and_rediscovery_adds_newly_open
         resubscribe_interval_sec=1.0,
         rediscovery_interval_sec=60.0,
         ping_interval_sec=5.0,
+        only_positive_profiles=False,
     )
     pool = DerivMarketDataPool(cfg, PresetRegistry())
     task = asyncio.create_task(pool.run_forever())
