@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -25,6 +26,89 @@ from backend.core.enums import ContractLegType, ExecutionMode, TradingMode
 from backend.market_data.multiplier_specs import MultiplierSpecStore
 
 logger = logging.getLogger(__name__)
+
+_MIN_SL_RANGE_RE = re.compile(r"(?:between|minimum|at\s+least|>=)\s*\$?\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+_TERMINAL_CLOSED_CODES = {"contractalreadysold", "invalidcontract", "contractexpired"}
+_TERMINAL_CLOSED_SUBSTRS = (
+    "expired",
+    "not found among your open positions",
+    "already sold",
+    "already closed",
+    "not open",
+    "resale of this contract is not offered",
+)
+
+
+def _is_terminal_closed_error(err_code: str, err_msg: str) -> bool:
+    code_norm = (err_code or "").strip().lower()
+    if code_norm in _TERMINAL_CLOSED_CODES:
+        return True
+    msg_norm = (err_msg or "").strip().lower()
+    return any(tok in msg_norm for tok in _TERMINAL_CLOSED_SUBSTRS)
+
+
+def _parse_min_sl_from_error(err_msg: str) -> float | None:
+    if not err_msg:
+        return None
+    m = _MIN_SL_RANGE_RE.search(err_msg)
+    if not m:
+        return None
+    try:
+        val = float(m.group(1))
+        return val if val > 0.0 else None
+    except ValueError:
+        return None
+
+
+def validate_or_recalc_multiplier_limit_orders(
+    *,
+    stake_usd: float,
+    multiplier: int,
+    entry_price: float,
+    sl_distance: float,
+    tp_distance: float | None,
+    commission_usd: float,
+    sl_usd: float | None,
+    tp_usd: float | None,
+    min_rr_ratio: float = 1.0,
+    min_tp_usd: float | None = None,
+    max_tp_usd: float | None = None,
+) -> tuple[bool, float | None, str]:
+    """
+    Pre-order sanity guard preventing commission-inverted multiplier TP orders (e.g. SL=$1.61 / TP=$0.10).
+
+    Returns `(accepted, effective_tp_usd, reason)`.
+    """
+    if tp_distance is None or tp_distance <= 0.0 or sl_usd is None or sl_usd <= 0.0:
+        return True, tp_usd, ""
+    if stake_usd <= 0.0 or multiplier <= 0 or entry_price <= 0.0:
+        return False, None, "Invalid stake, multiplier, or entry_price"
+
+    raw_gross_tp = stake_usd * float(multiplier) * (tp_distance / entry_price)
+    comm = max(0.0, float(commission_usd))
+    raw_net_tp = raw_gross_tp - comm
+
+    if raw_net_tp <= 0.0 or comm >= 0.50 * raw_gross_tp:
+        return (
+            False,
+            None,
+            f"Commission ${comm:.2f} consumes >=50% of gross TP ${raw_gross_tp:.2f} (net=${raw_net_tp:.2f})",
+        )
+
+    eff_min_rr = max(0.0, float(min_rr_ratio))
+    if tp_usd is not None and eff_min_rr > 0.0 and tp_usd < sl_usd * eff_min_rr - 1e-9:
+        lo_tp = min_tp_usd if (min_tp_usd is not None and min_tp_usd > 0) else 0.10
+        hi_tp = max_tp_usd if (max_tp_usd is not None and max_tp_usd > 0) else (stake_usd * 100.0)
+        recalc_tp = round(sl_usd * eff_min_rr, 2)
+        if recalc_tp <= raw_gross_tp * 1.50 and lo_tp <= recalc_tp <= hi_tp:
+            return True, recalc_tp, "recalculated_tp_for_min_rr"
+        return (
+            False,
+            None,
+            f"Inverted R:R TP=${tp_usd:.2f} < SL=${sl_usd:.2f} * {eff_min_rr:.2f}",
+        )
+
+    return True, tp_usd, ""
 
 ContractUpdateCallback = Callable[[dict[str, Any]], Awaitable[None]]
 ConnectedCallback = Callable[[], Awaitable[None]]
@@ -189,6 +273,9 @@ class DerivMultiplierExecutor:
         self._poc_cache: dict[str, dict[str, Any]] = {}
         self._buy_price_cache: dict[str, float] = {}
         self._commission_rate_cache: dict[tuple[str, int], float] = {}
+        self._closing_contracts: set[str] = set()
+        self._closed_contracts: dict[str, SellReceipt] = {}
+        self._contract_close_locks: dict[str, asyncio.Lock] = {}
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self.connected: bool = False
         self.account_id: str = deriv_cfg.account_id.strip()
@@ -342,8 +429,9 @@ class DerivMultiplierExecutor:
                         sub = data.get("subscription")
                         if isinstance(sub, dict) and sub.get("id"):
                             self._sub_ids[cid] = str(sub["id"])
-                        if poc.get("is_sold") == 1:
+                        if poc.get("is_sold") == 1 or str(poc.get("status", "")).lower() in ("won", "lost", "sold"):
                             self._sub_ids.pop(cid, None)
+                            self._closed_contracts[cid] = self._receipt_from_poc(cid, poc, already_closed=True)
                         self._spawn_poc_callback(poc)
             elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                 break
@@ -504,6 +592,24 @@ class DerivMultiplierExecutor:
             return poc
         return None
 
+    def _receipt_from_poc(self, cid: str, poc: dict[str, Any], *, already_closed: bool = True) -> SellReceipt:
+        sold_for = float(_safe_float(poc.get("sell_price")) or 0.0)
+        profit_raw = _safe_float(poc.get("profit"))
+        if profit_raw is not None:
+            profit_usd = profit_raw
+        else:
+            buy_cost = self._buy_price_cache.get(cid)
+            if buy_cost is None:
+                buy_cost = _safe_float(poc.get("buy_price")) or _safe_float(poc.get("stake"))
+            profit_usd = round(sold_for - buy_cost, 2) if (buy_cost is not None and sold_for > 0.0) else 0.0
+        return SellReceipt(
+            contract_id=cid,
+            sold_for=sold_for,
+            profit_usd=profit_usd,
+            exit_spot=_safe_float(poc.get("exit_tick") or poc.get("sell_spot") or poc.get("current_spot")),
+            already_closed=already_closed,
+        )
+
     async def forget_contract_subscription(self, contract_id: str) -> None:
         cid = str(contract_id)
         sub_id = self._sub_ids.pop(cid, None)
@@ -601,6 +707,7 @@ class DerivMultiplierExecutor:
         entry_price: float,
         sl_distance: float,
         tp_distance: float | None = None,
+        min_rr_ratio: float | None = None,
     ) -> BuyReceipt | None:
         if not self.is_execution_enabled:
             raise LiveExecutionDisabledError(
@@ -612,6 +719,7 @@ class DerivMultiplierExecutor:
 
         contract_type = "MULTUP" if direction.upper() == "BUY" else "MULTDOWN"
         stake_r = round(float(stake), 2)
+        eff_min_rr = self.exec_cfg.min_multiplier_rr_ratio if min_rr_ratio is None else float(min_rr_ratio)
         est_comm = stake_r * self._commission_rate_cache.get((symbol, int(multiplier)), 0.0)
 
         sl_usd, tp_usd = compute_multiplier_limit_orders(
@@ -622,6 +730,9 @@ class DerivMultiplierExecutor:
             tp_distance=tp_distance,
             commission_usd=est_comm,
         )
+        # Always attach broker-side stop_loss cap on live/demo Multiplier contracts
+        if sl_usd is None:
+            sl_usd = stake_r
 
         quote, err = await self.request_proposal(
             symbol=symbol,
@@ -656,6 +767,25 @@ class DerivMultiplierExecutor:
                 min_tp_usd=probe.min_tp_usd,
                 max_tp_usd=probe.max_tp_usd,
             )
+            if sl_usd is None:
+                sl_usd = min(stake_r, probe.max_sl_usd) if (probe.max_sl_usd and probe.max_sl_usd > 0) else stake_r
+            ok_rr, adj_tp, rr_reason = validate_or_recalc_multiplier_limit_orders(
+                stake_usd=stake_r,
+                multiplier=int(multiplier),
+                entry_price=probe.spot or entry_price,
+                sl_distance=sl_distance,
+                tp_distance=tp_distance,
+                commission_usd=probe.commission_usd,
+                sl_usd=sl_usd,
+                tp_usd=tp_usd,
+                min_rr_ratio=eff_min_rr,
+                min_tp_usd=probe.min_tp_usd,
+                max_tp_usd=probe.max_tp_usd,
+            )
+            if not ok_rr:
+                logger.warning("[%s] Pre-order R:R/commission sanity guard rejected ticket: %s", symbol, rr_reason)
+                return None
+            tp_usd = adj_tp
             quote, err = await self.request_proposal(
                 symbol=symbol,
                 contract_type=contract_type,
@@ -668,6 +798,78 @@ class DerivMultiplierExecutor:
         if quote is None:
             logger.error("[%s] Deriv proposal rejected: %s", symbol, err)
             return None
+
+        # Pre-order R:R & commission sanity check against the actual quoted commission
+        ref_spot = quote.spot or entry_price
+        eff_sl = quote.native_sl_usd if quote.native_sl_usd is not None else sl_usd
+        eff_tp = quote.native_tp_usd if quote.native_tp_usd is not None else tp_usd
+        needs_requote = False
+        if est_comm <= 0.0 and quote.commission_usd > 0.0 and sl_distance > 0.0:
+            re_sl, re_tp = compute_multiplier_limit_orders(
+                stake_usd=stake_r,
+                multiplier=int(multiplier),
+                entry_price=ref_spot,
+                sl_distance=sl_distance,
+                tp_distance=tp_distance,
+                commission_usd=quote.commission_usd,
+                min_sl_usd=quote.min_sl_usd,
+                max_sl_usd=quote.max_sl_usd,
+                min_tp_usd=quote.min_tp_usd,
+                max_tp_usd=quote.max_tp_usd,
+            )
+            eff_sl = re_sl if re_sl is not None else eff_sl
+            eff_tp = re_tp
+            needs_requote = (eff_sl != quote.native_sl_usd) or (eff_tp != quote.native_tp_usd)
+
+        ok_rr, adj_tp, rr_reason = validate_or_recalc_multiplier_limit_orders(
+            stake_usd=stake_r,
+            multiplier=int(multiplier),
+            entry_price=ref_spot,
+            sl_distance=sl_distance,
+            tp_distance=tp_distance,
+            commission_usd=quote.commission_usd,
+            sl_usd=eff_sl,
+            tp_usd=eff_tp,
+            min_rr_ratio=eff_min_rr,
+            min_tp_usd=quote.min_tp_usd,
+            max_tp_usd=quote.max_tp_usd,
+        )
+        if not ok_rr:
+            logger.warning("[%s] Pre-order R:R/commission sanity guard rejected ticket: %s", symbol, rr_reason)
+            return None
+        if adj_tp != quote.native_tp_usd:
+            eff_tp = adj_tp
+            needs_requote = True
+
+        if needs_requote:
+            requote, re_err = await self.request_proposal(
+                symbol=symbol,
+                contract_type=contract_type,
+                stake=stake_r,
+                multiplier=int(multiplier),
+                stop_loss_usd=eff_sl,
+                take_profit_usd=eff_tp,
+            )
+            if requote is None:
+                logger.warning("[%s] Sanity-adjusted proposal rejected: %s", symbol, re_err)
+                return None
+            ok_rr2, _, rr_reason2 = validate_or_recalc_multiplier_limit_orders(
+                stake_usd=stake_r,
+                multiplier=int(multiplier),
+                entry_price=requote.spot or ref_spot,
+                sl_distance=sl_distance,
+                tp_distance=tp_distance,
+                commission_usd=requote.commission_usd,
+                sl_usd=requote.native_sl_usd,
+                tp_usd=requote.native_tp_usd,
+                min_rr_ratio=eff_min_rr,
+                min_tp_usd=requote.min_tp_usd,
+                max_tp_usd=requote.max_tp_usd,
+            )
+            if not ok_rr2:
+                logger.warning("[%s] Pre-order R:R/commission sanity guard rejected requote: %s", symbol, rr_reason2)
+                return None
+            quote = requote
 
         buy_resp = await self.send_rpc(
             {"buy": quote.proposal_id, "price": round(quote.ask_price or stake_r, 2)}
@@ -712,7 +914,7 @@ class DerivMultiplierExecutor:
             max_sl_usd=quote.max_sl_usd,
         )
         logger.info(
-            "[MULT-EXEC %s] OPENED %s %s x%d $%.2f | cid=%s | spot=%.5f | SL=$%s TP=$%s",
+            "[MULT-EXEC %s] OPENED %s %s x%d $%.2f | cid=%s | spot=%.5f | SL=$%s TP=$%s | Comm=$%.2f",
             self.trading_mode.value,
             contract_type,
             symbol,
@@ -722,6 +924,7 @@ class DerivMultiplierExecutor:
             receipt.entry_spot,
             f"{receipt.native_sl_usd:.2f}" if receipt.native_sl_usd is not None else "NONE",
             f"{receipt.native_tp_usd:.2f}" if receipt.native_tp_usd is not None else "NONE",
+            receipt.commission_usd,
         )
         return receipt
 
@@ -784,55 +987,97 @@ class DerivMultiplierExecutor:
     async def sell_contract(self, contract_id: str, price: float = 0.0) -> SellReceipt | None:
         if not self.is_execution_enabled:
             raise LiveExecutionDisabledError("Deriv Multiplier execution is not authorized.")
+        cid = str(contract_id)
+        if cid in self._closed_contracts:
+            return self._closed_contracts[cid]
         if not self.connected:
             return None
-        cid = str(contract_id)
-        resp = await self.send_rpc({"sell": int(cid), "price": round(float(price), 2)})
-        if "error" in resp:
-            err_msg = str(resp["error"].get("message") or "")
-            logger.warning("[MULT-EXEC] sell failed (cid=%s): %s", cid, err_msg)
-            # Reconcile if already settled on broker side
-            snap = await self.fetch_contract_snapshot(cid)
-            if snap and (snap.get("is_sold") == 1 or str(snap.get("status", "")).lower() in ("won", "lost", "sold")):
-                await self.forget_contract_subscription(cid)
-                return SellReceipt(
-                    contract_id=cid,
-                    sold_for=float(snap.get("sell_price") or 0.0),
-                    profit_usd=float(snap.get("profit") or 0.0),
-                    exit_spot=_safe_float(snap.get("exit_tick") or snap.get("sell_spot") or snap.get("current_spot")),
-                    already_closed=True,
-                )
-            return None
 
-        sell_obj = resp.get("sell") or {}
-        bal_after = _safe_float(sell_obj.get("balance_after"))
-        if bal_after is not None:
-            self.account_balance = bal_after
-        sold_for = float(sell_obj.get("sold_for") or 0.0)
-        cached_poc = self._poc_cache.get(cid) or {}
-        buy_cost = self._buy_price_cache.pop(cid, None)
-        if buy_cost is None:
-            buy_cost = _safe_float(cached_poc.get("buy_price")) or _safe_float(cached_poc.get("stake"))
-        raw_profit = _safe_float(sell_obj.get("profit"))
-        if raw_profit is not None:
-            profit_usd = raw_profit
-        elif buy_cost is not None:
-            profit_usd = round(sold_for - buy_cost, 2)
-        else:
-            profit_usd = float(_safe_float(cached_poc.get("profit")) or 0.0)
-        await self.forget_contract_subscription(cid)
-        return SellReceipt(
-            contract_id=cid,
-            sold_for=sold_for,
-            profit_usd=profit_usd,
-            exit_spot=_safe_float(
-                sell_obj.get("exit_tick")
-                or sell_obj.get("sell_spot")
-                or cached_poc.get("exit_tick")
-                or cached_poc.get("current_spot")
-            ),
-            already_closed=False,
-        )
+        lock = self._contract_close_locks.get(cid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._contract_close_locks[cid] = lock
+
+        async with lock:
+            if cid in self._closed_contracts:
+                return self._closed_contracts[cid]
+            if cid in self._closing_contracts:
+                cached = self._poc_cache.get(cid)
+                return self._receipt_from_poc(cid, cached, already_closed=True) if cached else None
+
+            cached_poc = self._poc_cache.get(cid) or {}
+            if cached_poc.get("is_sold") == 1 or str(cached_poc.get("status", "")).lower() in ("won", "lost", "sold"):
+                receipt = self._receipt_from_poc(cid, cached_poc, already_closed=True)
+                self._closed_contracts[cid] = receipt
+                await self.forget_contract_subscription(cid)
+                return receipt
+
+            self._closing_contracts.add(cid)
+            try:
+                resp = await self.send_rpc({"sell": int(cid), "price": round(float(price), 2)})
+                if "error" in resp:
+                    err_obj = resp["error"] or {}
+                    err_code = str(err_obj.get("code") or "")
+                    err_msg = str(err_obj.get("message") or "")
+                    if _is_terminal_closed_error(err_code, err_msg):
+                        logger.info(
+                            "[MULT-EXEC] Contract %s already closed/expired (%s); reconciling once.",
+                            cid,
+                            err_msg or err_code,
+                        )
+                        snap = await self.fetch_contract_snapshot(cid)
+                        src = snap if isinstance(snap, dict) else (self._poc_cache.get(cid) or {})
+                        receipt = self._receipt_from_poc(cid, src, already_closed=True)
+                        self._closed_contracts[cid] = receipt
+                        await self.forget_contract_subscription(cid)
+                        return receipt
+
+                    logger.warning("[MULT-EXEC] sell failed (cid=%s): %s", cid, err_msg)
+                    # Reconcile if already settled on broker side
+                    snap = await self.fetch_contract_snapshot(cid)
+                    if snap and (
+                        snap.get("is_sold") == 1
+                        or str(snap.get("status", "")).lower() in ("won", "lost", "sold")
+                    ):
+                        receipt = self._receipt_from_poc(cid, snap, already_closed=True)
+                        self._closed_contracts[cid] = receipt
+                        await self.forget_contract_subscription(cid)
+                        return receipt
+                    return None
+
+                sell_obj = resp.get("sell") or {}
+                bal_after = _safe_float(sell_obj.get("balance_after"))
+                if bal_after is not None:
+                    self.account_balance = bal_after
+                sold_for = float(sell_obj.get("sold_for") or 0.0)
+                cached_poc = self._poc_cache.get(cid) or {}
+                buy_cost = self._buy_price_cache.pop(cid, None)
+                if buy_cost is None:
+                    buy_cost = _safe_float(cached_poc.get("buy_price")) or _safe_float(cached_poc.get("stake"))
+                raw_profit = _safe_float(sell_obj.get("profit"))
+                if raw_profit is not None:
+                    profit_usd = raw_profit
+                elif buy_cost is not None:
+                    profit_usd = round(sold_for - buy_cost, 2)
+                else:
+                    profit_usd = float(_safe_float(cached_poc.get("profit")) or 0.0)
+                receipt = SellReceipt(
+                    contract_id=cid,
+                    sold_for=sold_for,
+                    profit_usd=profit_usd,
+                    exit_spot=_safe_float(
+                        sell_obj.get("exit_tick")
+                        or sell_obj.get("sell_spot")
+                        or cached_poc.get("exit_tick")
+                        or cached_poc.get("current_spot")
+                    ),
+                    already_closed=False,
+                )
+                self._closed_contracts[cid] = receipt
+                await self.forget_contract_subscription(cid)
+                return receipt
+            finally:
+                self._closing_contracts.discard(cid)
 
     async def close_contract(self, contract_id: str) -> bool:
         """Backward-compatible wrapper returning True if contract closed cleanly."""

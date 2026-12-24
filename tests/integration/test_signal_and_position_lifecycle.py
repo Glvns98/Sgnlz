@@ -90,7 +90,7 @@ def _snap(
 
 async def test_signal_idempotency_and_full_position_lifecycle_no_r_collapse(tmp_path: Path) -> None:
     repo = SQLiteRepository(str(tmp_path / "test.db"), backup_dir=str(tmp_path / "bkp"))
-    presets = PresetRegistry()
+    presets = PresetRegistry(profile_dir=None)
     exec_cfg = ExecutionSettings(mode=ExecutionMode.SIGNAL_AND_PAPER, restore_open_positions=True)
 
     events_seen: list[tuple[str, str]] = []

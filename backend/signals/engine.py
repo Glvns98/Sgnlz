@@ -63,7 +63,11 @@ class SignalEngine:
         if snap.atr <= 0.0 or snap.ref_stop_dist <= 0.0:
             return None
 
-        preset = self.presets.get(meta.preset_id)
+        preset = (
+            self.presets.resolve(meta.symbol, meta.category)
+            if self.presets.has(meta.symbol.upper())
+            else self.presets.get(meta.preset_id)
+        )
         direction = snap.signal_direction
         sig_type = snap.signal_type
         idem_key = self.build_idempotency_key(

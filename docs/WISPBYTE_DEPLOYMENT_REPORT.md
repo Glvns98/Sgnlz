@@ -1,73 +1,88 @@
-# Pirate AMTS v6 — Wispbyte Free Tier Deployment Report
+# Pirate AMTS v6 — Wispbyte Production Deployment Runbook (`validated_v4_net`)
 
-**Generated:** 2026-12-22 16:04 UTC *(Micro-Ticket v3 Ultra-Compact Redesign Verified)*  
-**Target:** Wispbyte Free Tier (`FREE-EU-RO-25` · `35% CPU` · `512 MB RAM` · `1 GB Disk`)  
-**Active Profile:** `validated_v3_gross` (20 OOS-confirmed overrides; zero-cost MT5 signal-pure)  
-**Role:** Autonomous headless **market analysis & signal generation robot** (signals copied externally to MT5).
+**Target:** Wispbyte Free Tier (`FREE-EU-RO-25` · `35% CPU` · `512 MB RAM` · `1024 MB Disk`)  
+**Active Profile:** `validated_v4_net` (`94` independent symbol profiles, checksum verified at build/boot)  
+**Split-Mode Architecture:**
+- **`TIER_A` (11 symbols):** Live **`DERIV_MULTIPLIER_DEMO`** execution (`stake_capped_sl`, broker-side SL/TP, idempotent close lock, R:R sanity guard).
+- **`TIER_B` (12 symbols) + `TIER_C` (71 symbols) = 83 symbols:** Active **`SIGNAL_AND_PAPER`** shadow tracking — every signal, virtual entry, SL/BE/Partial/Runner/Trail milestone, and R-multiple is persisted to SQLite and logged without risking demo margin.
+- **Market-Physics Symmetry:** `0` non-`CRASH_BOOM` one-sided directional locks (`allowed_directions="BOTH"` on Volatility, Step, Jump, Range Break, and Forex/Metals/OTC).
+- **Phase 1 Production Fixes Active:** Pre-order Multiplier R:R sanity guard (`MIN_MULTIPLIER_RR_RATIO=1.0`), active open-position watchdog (`OTC_AS51`), idempotent contract close lock (zero duplicate `sell` spam), broker-side SL/TP attachment & restart sync, closed-market reopen-time cache (kills 87% WS spam), and `BRIDGE_HOST=127.0.0.1` loopback security binding.
 
-## 1. Resource & Disk Footprint Audit
+---
 
-| Metric | Measured | Wispbyte Limit | Status |
-| --- | ---: | ---: | :---: |
-| **Peak RSS RAM** | **80.07 MB** | 512 MB (target `< 350 MB`) | PASS |
-| **Average RSS RAM** | 71.82 MB | 512 MB | — |
-| **Average CPU %** | **5.19%** (peak `23.1%`) | 35% | PASS |
-| **Upload Bundle Disk** | 0.79 MB | 1024 MB | PASS |
-| **Installed Runtime Deps (`requirements.wispbyte.txt`)** | 35.28 MB | 1024 MB | PASS |
-| **Estimated Total Container Disk** | **36.07 MB** (headroom `987.93 MB`) | 1024 MB (target `< 400 MB`) | PASS |
+## 1. Build the Lean Deployment Bundle
 
-**Live Deriv Smoke Test:** `wss://api.derivws.com/trading/v1/options/ws/public` · Discovered **`94`** symbols · Subscribed **`44`** · Live ticks **`558`** · Active profile **`validated_v3_gross`** (`20` overrides; `CRASH900 atr_mult=2.2`, `WLDUSD ma_mode=SuperSmoother`) · Max candle ring **`300/300`** · Uncaught exceptions: **`0`**.
+Run locally whenever code or profiles change:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\build_wispbyte_bundle.py
+```
+
+This runs strict preflight validation (`validated_v4_net` 94 overrides, `TIER_A=11`/`TIER_B=12`/`TIER_C=71`, 0 symmetric locks, `py_compile` across `main.py` + `backend/`, matching `requirements.txt` & `requirements.wispbyte.txt`, and `settings.validate_startup()`), then builds:
+
+- **`dist/wispbyte_deploy.zip`** — excludes `.env`, `secrets/`, `.venv/`, `tests/`, `docs/`, `data/research_candles.db`, `data/backups/`, `backend/research/`, and `__pycache__/`.
+
+Optional flags:
+- `--fresh-db` — omit the existing historical SQLite DB so Wispbyte starts a brand-new 48h DB.
+- `--include-env` — opt-in only if you want `.env` inside a **private** single zip (keep strictly confidential).
+
+---
+
+## 2. Upload Checklist (Wispbyte File Manager)
+
+Upload **only 2 files** to the Wispbyte container root (`/`):
+
+1. **`dist/wispbyte_deploy.zip`** → extract directly into `/`
+2. **`.env`** → upload separately to `/` *(contains your preserved Deriv, Discord, Slack, Google Chat, and Bridge credentials; `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON` is already self-contained Base64 so you do **not** need to upload `secrets/`)*
 
 > [!NOTE]
-> Legacy `wss://ws.derivws.com/websockets/v3` currently returns **Cloudflare HTTP 530** on public probes. `wss://api.derivws.com/trading/v1/options/ws/public` is the verified live Deriv endpoint configured in `.env.example`.
+> `logs/` and `data/backups/` are created automatically on startup. Logs rotate at **`10 MB × 3 backups`** per stream (`40 MB` cap for `.log` + `40 MB` cap for `.jsonl` = `80 MB` max total), preserving 48–72 hours of complete history safely inside the `1024 MB` disk quota.
 
-## 2. Channel-by-Channel Live Delivery Matrix (`[TEST / PRE-DEPLOY VERIFICATION]`)
+---
 
-| Lifecycle Stage | Discord | Slack (`#crash-boom` → Reddit Devvit) | Google Chat | Reddit (`outbox`) |
-| --- | :---: | :---: | :---: | :---: |
-| 1. New Signal Alert | FAIL (`TimeoutError`) | PASS `HTTP 200` (`C0CJWBE5E2Z`) | PASS `HTTP 200` | PASS `200` *(outbox)* |
-| 2a. 2-Step Risk Reduction | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
-| 2b. Breakeven Lock | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
-| 3. Partial Profit Scaling | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
-| 4. Dynamic Trailing Stop | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
-| 5. Risk-Free Trend Stack #2 | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
-| 6. Position Closed / Summary | FAIL (`TimeoutError`) | PASS `HTTP 200` *(thread)* | PASS `HTTP 200` *(thread)* | PASS `200` *(outbox)* |
+## 3. Wispbyte Startup Settings
 
-- **Slack → Reddit (`r/GlvnsOrg` v0.0.22) Auto-Sync Verified:** `SlackAdapter` routes signals directly to dedicated market channels (`#crash-boom` `C0CJWBE5E2Z`, latest Micro-Ticket v3 thread `1797955475.583719`, `#volatility-indices`, `#metals-commodities`, etc.) using ultra-compact 3-block `rich_text_quote` Block Kit + `🏷️ SYMBOL` tags, parsed natively by `my-reddit-app` v`0.0.22` (`19/19` Vitest passing).
-- **Discord note:** Offline embed/length validation passed 7/7 (`DiscordBot` User-Agent, `trust_env=True`, webhook fallback on 401/403). On this local Windows host, `TCP 443` to `discord.com` succeeds but the TLS handshake times out (local ISP/network filtering). Also note `DISCORD_BOT_TOKEN` and `DISCORD_WEBHOOK` are currently in local OS env vars, **not** `.env` — paste them directly into Wispbyte's Environment Variables tab, then run `python scripts/wispbyte_preflight.py --broadcast-only` on `FREE-EU-RO-25` to verify Discord `HTTP 200/201`.
-- **Reddit direct OAuth note:** Live subreddit OAuth configured = `False` (`REDDIT_*` empty in `.env`); sanitized editorial Markdown posts persist to `outbox/reddit/` (`200`).
+- **Startup File / Command:**
+  - If Wispbyte auto-installs `requirements.txt`: set **Startup File** to `main.py` (command: `python main.py`).
+  - If Wispbyte uses a single shell command:
+    ```bash
+    pip install -r requirements.wispbyte.txt && python main.py
+    ```
+- **Critical Production `.env` Flags (already set in your local `.env`):**
+  - `APP_ENV=production`
+  - `ACTIVE_PROFILE=validated_v4_net`
+  - `SYMBOL_PROFILE_DIR=config/symbol_profiles`
+  - `ENABLE_INTERACTIVE_CLI=false`
+  - `TRADING_MODE=DEMO` / `EXECUTION_MODE=DERIV_MULTIPLIER_DEMO` / `LIVE_EXECUTION_AUTHORIZED=false`
+  - `TRADE_ONLY_CONFIRMED_V3=true` / `EXECUTE_TIER_B_LIVE=false` / `MIN_MULTIPLIER_RR_RATIO=1.0`
+  - `WS_POOL_SIZE=5` / `HISTORY_BARS=600` / `ENGINE_MAX_CANDLES=300` / `ENGINE_MAX_HTF_CANDLES=120`
+  - `BRIDGE_ENABLED=true` / `BRIDGE_HOST=127.0.0.1` *(leave `BRIDGE_PORT` **unset** so Wispbyte's injected `SERVER_PORT` binds automatically)*
+  - `STARTUP_VERIFY_BROADCAST=false` *(prevents restart alert spam; run `python scripts/wispbyte_preflight.py --broadcast-only` manually if you want to verify Discord/Slack/GChat from EU-RO)*
 
-## 3. Wispbyte Upload Checklist & Startup Command
+---
 
-### Upload ONLY these files/folders (exclude `.venv/`, `tests/`, `docs/`, `my-reddit-app/`, `data/research_candles.db`, `data/backups/`, `backend/research/`):
-- `main.py`
-- `requirements.wispbyte.txt` *(rename/copy as `requirements.txt` on Wispbyte if the panel expects `requirements.txt`)*
-- `backend/` *(exclude `backend/research/` and `__pycache__/`)*
-- `config/settings.yaml`
-- `config/symbol_profiles/active.json`
-- `config/symbol_profiles/baseline_v1.json`
-- `config/symbol_profiles/validated_v3_gross.json`
-- `bot/Pirate/amts_v6_multi_trades.db` *(preserves all 66 legacy trade rows)*
-- `secrets/gchat-service-account.json` *(or pass via `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON` env var)*
+## 4. 24–48 Hour Forensic Log Telemetry Guide
 
-### Startup Command (Wispbyte Panel)
-```bash
-pip install -r requirements.wispbyte.txt && python main.py
-```
-*(If Wispbyte auto-installs `requirements.txt`, upload `requirements.wispbyte.txt` as `requirements.txt` and set Startup File to `main.py` / Command `python main.py`.)*
+Every console and text log line now carries a full UTC date and time (`YYYY-MM-DD HH:MM:SS`), and JSONL logs carry ISO-8601 UTC timestamps. All prefixes remain backward-compatible with `scripts/forensic_symbol_audit.py`.
 
-### Key Environment Variables (Wispbyte Startup Tab)
-Copy from `.env.example` — mandatory production settings:
-- `APP_ENV=production`
-- `ACTIVE_PROFILE=validated_v3_gross`
-- `ENABLE_INTERACTIVE_CLI=false`
-- `DERIV_WS_PUBLIC_URL=wss://api.derivws.com/trading/v1/options/ws/public`
-- `WS_POOL_SIZE=3`, `HISTORY_BARS=600`, `ENGINE_MAX_CANDLES=300`, `ENGINE_MAX_HTF_CANDLES=120`
-- `EXECUTION_MODE=SIGNAL_AND_PAPER`, `LIVE_EXECUTION_AUTHORIZED=false`
-- `MIN_SLACK_PRIORITY=NORMAL`, `MIN_GCHAT_PRIORITY=NORMAL`, `MIN_REDDIT_PRIORITY=NORMAL`
-- Provider secrets: `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_DEFAULT_CHANNEL_ID` (or `DISCORD_WEBHOOK`), `SLACK_BOT_TOKEN`, `SLACK_CHANNEL`, `GOOGLE_CHAT_SPACE` + `GOOGLE_CHAT_SERVICE_ACCOUNT_FILE` (or `_JSON`), optional `REDDIT_*`.
+| Log Tag | Key Fields Captured |
+| :--- | :--- |
+| `[STARTUP]` | `Profile`, `Checksum`, `Overrides=94 (A=11 B=12 C=71)`, `LoadErrors`, `Mode`, `TierGate`, `TierBLive`, `BaseStake`, `MinRR`, `Bridge`, `Restored`, `DB`, `Logs` |
+| `[SIGNAL PB/FLIP]` | `Entry`, `SL`, `TP`, `HTF`, `Tier`, `Class`, `ATR`, `CHOP`, `ER`, `Dir`, `Cfg` |
+| `[MULT-EXEC DEMO] OPENED` | `MULTUP/MULTDOWN`, `Multiplier`, `Stake`, `cid`, `spot`, `SL=$`, `TP=$`, **`Comm=$`** (actual Deriv commission) |
+| `[POSITION OPEN]` | `Setup`, `Leg#`, `Entry`, `InitSL`, `TP`, `Mult`, `Mode`, `Tier`, `Stake`, `CapSL`, `Cfg` |
+| `[POSITION STEP1/BE/PARTIAL/RUNNER]` | `Tier`, `R`, `NewSL`, `Banked`, `Rem` (on partial), `Mode` |
+| `[POSITION CLOSED]` | `Outcome`, `R`, `banked`, `Exit`, `Reason`, `Tier`, `Setup`, `Mode`, **`USD`**, **`MFE`**, **`MAE`**, **`Dur`**, **`Slip`** (signed stop overshoot in R) |
+| `[HOURLY SNAPSHOT]` | `Open`, `DEMO(n netR usd pf)`, `SHADOW(n netR pf)`, `Bal`, `Feed=connected/total sub=N closed=N ticks=N`, `RSS` |
 
-### Re-verify Discord from EU-RO After Deploy
-```bash
-python scripts/wispbyte_preflight.py --broadcast-only
-```
+---
+
+## 5. Post-48h Audit Workflow
+
+After 24–48 hours of deployment, download these **3 files** from Wispbyte:
+
+1. `logs/pirate_amts.log` *(and any rotated `.log.1` / `.log.2` if present)*
+2. `logs/pirate_amts.jsonl`
+3. `bot/Pirate/amts_v6_multi_trades.db`
+
+Place them in the workspace and run the forensic audit script to compare **DEMO (`TIER_A`) vs. SHADOW (`TIER_B`/`TIER_C`)**, actual Deriv commissions (`Comm=$`), stop slippage (`Slip=`), and MFE/MAE efficiency across all 94 symbols.

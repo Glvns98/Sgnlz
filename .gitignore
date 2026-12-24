@@ -33,6 +33,7 @@ bot/Pirate/
 logs/
 outbox/
 my-reddit-app/logs_*.txt
+server logs.txt
 
 # OS / IDE
 .DS_Store

@@ -60,6 +60,16 @@ def validate_preset_bounds(p: StrategyPreset) -> list[str]:
         errs.append("partial_pct out of [0, 95]")
     if p.execution_tf_sec <= 0 or p.htf_tf_sec < p.execution_tf_sec:
         errs.append("htf_tf_sec must be >= execution_tf_sec > 0")
+    if p.allowed_directions not in ("BOTH", "BUY_ONLY", "SELL_ONLY"):
+        errs.append("allowed_directions must be BOTH, BUY_ONLY, or SELL_ONLY")
+    if p.promotion_tier not in ("", "TIER_A", "TIER_B", "TIER_C"):
+        errs.append("promotion_tier must be '', TIER_A, TIER_B, or TIER_C")
+    if p.position_sizing_weight < 0.0 or p.position_sizing_weight > 1.5:
+        errs.append("position_sizing_weight out of [0.0, 1.5]")
+    if p.trail_step_r < 0.1 or p.trail_step_r > 2.0:
+        errs.append("trail_step_r out of [0.1, 2.0]")
+    if p.max_spread_bps < 0.0:
+        errs.append("max_spread_bps must be >= 0.0")
     return errs
 
 
@@ -109,6 +119,7 @@ class SymbolConfigManager:
                 self.active_version = "baseline_v1"
                 return {}
             raw = json.loads(snap_file.read_text(encoding="utf-8"))
+            schema_version = int(raw.get("schema_version") or 1)
             overrides_raw = raw.get("overrides", {})
             expected_cs = raw.get("checksum")
             if expected_cs and _compute_checksum(overrides_raw) != expected_cs:
@@ -122,7 +133,10 @@ class SymbolConfigManager:
                 except Exception as exc:
                     self.load_errors.append(f"{sym}: parse error ({exc})")
                     continue
-                if preset.validation_status != ValidationStatus.CONFIRMED:
+                if schema_version >= 4 and preset.promotion_tier in ("TIER_A", "TIER_B", "TIER_C"):
+                    # Independent v4 profiles load all symbols; PositionManager strictly gates TIER_A/B/C execution.
+                    pass
+                elif preset.validation_status != ValidationStatus.CONFIRMED:
                     self.load_errors.append(
                         f"{sym}: refused non-CONFIRMED override (status={preset.validation_status.value})"
                     )
@@ -148,11 +162,13 @@ class SymbolConfigManager:
         *,
         description: str = "",
         extra_meta: dict[str, Any] | None = None,
+        schema_version: int = 1,
     ) -> Path:
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         overrides_dict = {sym.upper(): p.to_dict() for sym, p in sorted(overrides.items())}
         payload: dict[str, Any] = {
             "version": version,
+            "schema_version": int(schema_version),
             "created_at": datetime.now(UTC).isoformat(),
             "description": description,
             "override_count": len(overrides_dict),

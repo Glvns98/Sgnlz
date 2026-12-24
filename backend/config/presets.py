@@ -494,6 +494,18 @@ class PresetRegistry:
                 "max_stack",
                 "stack_trail_mode",
                 "flip_mgmt_override",
+                "allowed_directions",
+                "microstructure_class",
+                "promotion_tier",
+                "position_sizing_weight",
+                "stake_capped_sl",
+                "adverse_gap_buy_atr",
+                "adverse_gap_sell_atr",
+                "trail_step_r",
+                "hard_tp_enforced",
+                "max_spread_bps",
+                "allow_weekends",
+                "multiplier_override",
                 "notes",
             }
             for key, value in patch.items():

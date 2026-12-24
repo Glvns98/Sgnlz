@@ -164,11 +164,33 @@ class StrategyPreset:
     max_stack: int = 1
     stack_trail_mode: str = "INDEPENDENT"
     flip_mgmt_override: dict[str, Any] = field(default_factory=dict)
+    # Phase 3 independent per-symbol profile fields (baseline-neutral defaults)
+    allowed_directions: str = "BOTH"  # "BOTH" | "BUY_ONLY" | "SELL_ONLY"
+    microstructure_class: str = ""
+    promotion_tier: str = ""  # "" (auto) | "TIER_A" | "TIER_B" | "TIER_C"
+    position_sizing_weight: float = 1.0
+    stake_capped_sl: bool = False
+    adverse_gap_buy_atr: float = 0.0
+    adverse_gap_sell_atr: float = 0.0
+    trail_step_r: float = 0.50
+    hard_tp_enforced: bool = False
+    max_spread_bps: float = 0.0
+    allow_weekends: bool = True
+    multiplier_override: int | None = None
     # Versioned research provenance
     config_version: str = "baseline_v1"
     validation_status: ValidationStatus = ValidationStatus.BASELINE
     research_provenance: dict[str, Any] = field(default_factory=dict)
     notes: str = ""
+
+    @property
+    def enabled_setups(self) -> list[str]:
+        out: list[str] = []
+        if self.show_pullbacks:
+            out.append("PB")
+        if self.show_flips:
+            out.append("FLIP")
+        return out
 
     def mgmt_for_signal(self, signal_type: str) -> dict[str, Any]:
         """Return effective trade-management settings for PB or FLIP signal."""
@@ -187,6 +209,7 @@ class StrategyPreset:
             "trail_activation_r": self.trail_activation_r,
             "trail_atr_mult": self.trail_atr_mult,
             "trail_swing_bars": self.trail_swing_bars,
+            "trail_step_r": self.trail_step_r,
             "exit_mode": self.exit_mode,
             "rr_target": self.rr_target,
         }
@@ -265,6 +288,19 @@ class StrategyPreset:
             "max_stack": self.max_stack,
             "stack_trail_mode": self.stack_trail_mode,
             "flip_mgmt_override": self.flip_mgmt_override,
+            "enabled_setups": self.enabled_setups,
+            "allowed_directions": self.allowed_directions,
+            "microstructure_class": self.microstructure_class,
+            "promotion_tier": self.promotion_tier,
+            "position_sizing_weight": self.position_sizing_weight,
+            "stake_capped_sl": self.stake_capped_sl,
+            "adverse_gap_buy_atr": self.adverse_gap_buy_atr,
+            "adverse_gap_sell_atr": self.adverse_gap_sell_atr,
+            "trail_step_r": self.trail_step_r,
+            "hard_tp_enforced": self.hard_tp_enforced,
+            "max_spread_bps": self.max_spread_bps,
+            "allow_weekends": self.allow_weekends,
+            "multiplier_override": self.multiplier_override,
             "config_version": self.config_version,
             "validation_status": self.validation_status.value,
             "research_provenance": self.research_provenance,
@@ -274,6 +310,15 @@ class StrategyPreset:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> StrategyPreset:
         """Construct a StrategyPreset safely from persisted JSON or snapshot dict."""
+        if "enabled_setups" in data and isinstance(data["enabled_setups"], (list, tuple, set)):
+            es = {str(x).strip().upper() for x in data["enabled_setups"]}
+            show_flips_val = "FLIP" in es
+            show_pb_val = "PB" in es
+        else:
+            show_flips_val = bool(data.get("show_flips", True))
+            show_pb_val = bool(data.get("show_pullbacks", True))
+        mult_ov_raw = data.get("multiplier_override")
+        mult_ov = int(mult_ov_raw) if (mult_ov_raw is not None and mult_ov_raw != "") else None
         return cls(
             preset_id=str(data["preset_id"]),
             label=str(data.get("label", data["preset_id"])),
@@ -300,8 +345,8 @@ class StrategyPreset:
             use_rvol=bool(data.get("use_rvol", True)),
             vol_len=int(data.get("vol_len", 20)),
             min_rvol=float(data.get("min_rvol", 1.10)),
-            show_flips=bool(data.get("show_flips", True)),
-            show_pullbacks=bool(data.get("show_pullbacks", True)),
+            show_flips=show_flips_val,
+            show_pullbacks=show_pb_val,
             signal_cooldown_bars=int(data.get("signal_cooldown_bars", 2)),
             stop_atr_mult=float(data.get("stop_atr_mult", 1.5)),
             rr_target=float(data.get("rr_target", 2.0)),
@@ -336,6 +381,18 @@ class StrategyPreset:
             max_stack=int(data.get("max_stack", 1)),
             stack_trail_mode=str(data.get("stack_trail_mode", "INDEPENDENT")),
             flip_mgmt_override=dict(data.get("flip_mgmt_override") or {}),
+            allowed_directions=str(data.get("allowed_directions", "BOTH")).strip().upper(),
+            microstructure_class=str(data.get("microstructure_class", "")),
+            promotion_tier=str(data.get("promotion_tier", "")).strip().upper(),
+            position_sizing_weight=float(data.get("position_sizing_weight", 1.0)),
+            stake_capped_sl=bool(data.get("stake_capped_sl", False)),
+            adverse_gap_buy_atr=float(data.get("adverse_gap_buy_atr", 0.0)),
+            adverse_gap_sell_atr=float(data.get("adverse_gap_sell_atr", 0.0)),
+            trail_step_r=float(data.get("trail_step_r", 0.50)),
+            hard_tp_enforced=bool(data.get("hard_tp_enforced", False)),
+            max_spread_bps=float(data.get("max_spread_bps", 0.0)),
+            allow_weekends=bool(data.get("allow_weekends", True)),
+            multiplier_override=mult_ov,
             config_version=str(data.get("config_version", "baseline_v1")),
             validation_status=ValidationStatus(data.get("validation_status", ValidationStatus.BASELINE.value)),
             research_provenance=dict(data.get("research_provenance") or {}),

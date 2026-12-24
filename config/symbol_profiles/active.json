@@ -1,6 +1,6 @@
 {
-  "active_version": "validated_v3_gross",
+  "active_version": "validated_v4_net",
   "previous_version": "baseline_v1",
-  "staged_mode": "mt5_signal_gross_validated",
-  "activated_at": "2026-12-22T11:28:10.870977+00:00"
+  "staged_mode": "slippage_aware_v4_net",
+  "activated_at": "2026-12-24T01:52:33.952014+00:00"
 }

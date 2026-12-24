@@ -103,6 +103,8 @@ class ExecutionSettings(BaseModel):
     restore_open_positions: bool = True
     hard_take_profit_enabled: bool = False
     mtm_persist_interval_sec: float = 15.0
+    min_multiplier_rr_ratio: float = 1.0
+    execute_tier_b_live: bool = False
     multiplier_specs_path: str = "config/symbol_profiles/multiplier_specs.json"
     multiplier_sync_on_startup: bool = True
     multiplier_sync_max_age_hours: float = 24.0
@@ -196,7 +198,7 @@ class BridgeSettings(BaseModel):
     """Minimal headless HTTP bridge for health probes & Devvit community sync."""
 
     enabled: bool = True
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8080
     api_bridge_token: str = ""
     rate_limit_rpm: int = 180
@@ -249,6 +251,8 @@ class AppSettings(BaseModel):
             errors.append("MAX_CONCURRENT_POSITIONS must be >= 0 (0 = unlimited)")
         if self.execution.max_concurrent_contracts < 0:
             errors.append("MAX_CONCURRENT_CONTRACTS must be >= 0 (0 = unlimited)")
+        if self.execution.min_multiplier_rr_ratio < 0.0:
+            errors.append("MIN_MULTIPLIER_RR_RATIO must be >= 0.0")
         if not (0 <= self.notifications.daily_recap_utc_hour <= 23):
             errors.append("DAILY_RECAP_UTC_HOUR must be between 0 and 23")
         if (
@@ -413,6 +417,8 @@ def load_settings(
             max_concurrent_contracts=int(os.getenv("MAX_CONCURRENT_CONTRACTS", "0")),
             restore_open_positions=_bool("RESTORE_OPEN_POSITIONS", True),
             hard_take_profit_enabled=_bool("HARD_TAKE_PROFIT_ENABLED", False),
+            min_multiplier_rr_ratio=float(os.getenv("MIN_MULTIPLIER_RR_RATIO", "1.0")),
+            execute_tier_b_live=_bool("EXECUTE_TIER_B_LIVE", False),
             multiplier_specs_path=os.getenv(
                 "MULTIPLIER_SPECS_PATH", "config/symbol_profiles/multiplier_specs.json"
             ).strip(),
@@ -512,7 +518,7 @@ def load_settings(
         ),
         bridge=BridgeSettings(
             enabled=_bool("BRIDGE_ENABLED", True),
-            host=os.getenv("BRIDGE_HOST", os.getenv("API_HOST", "0.0.0.0")).strip(),
+            host=os.getenv("BRIDGE_HOST", os.getenv("API_HOST", "127.0.0.1")).strip(),
             port=int(
                 os.getenv("BRIDGE_PORT")
                 or os.getenv("SERVER_PORT")

@@ -143,6 +143,9 @@ class SimulationSummary:
     stacked_trade_count: int = 0
     max_concurrent_risk_r: float = 0.0
     stagnation_exit_count: int = 0
+    worst_trade_r: float = 0.0
+    gross_win_r: float = 0.0
+    gross_loss_r: float = 0.0
 
     def to_dict(self, *, include_trades: bool = False) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -196,6 +199,9 @@ class SimulationSummary:
             "stacked_trade_count": self.stacked_trade_count,
             "max_concurrent_risk_r": round(self.max_concurrent_risk_r, 4),
             "stagnation_exit_count": self.stagnation_exit_count,
+            "worst_trade_r": round(self.worst_trade_r, 4),
+            "gross_win_r": round(self.gross_win_r, 4),
+            "gross_loss_r": round(self.gross_loss_r, 4),
         }
         if include_trades:
             out["trades"] = [t.to_dict() for t in self.trades]
@@ -213,6 +219,10 @@ def simulate_on_snapshots(
     spread_bps: float | None = None,
     commission_bps: float | None = None,
     slippage_bps: float | None = None,
+    gap_slippage_buy_atr: float = 0.0,
+    gap_slippage_sell_atr: float = 0.0,
+    model_bar_gap_through: bool = False,
+    use_stake_capped_sl: bool | None = None,
 ) -> SimulationSummary:
     """
     Simulate entry execution, scaling, trailing, 2-step BE, stagnation, and risk-free stacking
@@ -228,6 +238,21 @@ def simulate_on_snapshots(
         (preset.spread_bps if spread_bps is None else spread_bps)
         + (preset.commission_bps if commission_bps is None else commission_bps)
         + (preset.slippage_bps if slippage_bps is None else slippage_bps)
+    )
+    eff_stake_capped = (
+        bool(getattr(preset, "stake_capped_sl", False))
+        if use_stake_capped_sl is None
+        else bool(use_stake_capped_sl)
+    )
+    eff_gap_buy = (
+        gap_slippage_buy_atr
+        if gap_slippage_buy_atr > 0.0
+        else float(getattr(preset, "adverse_gap_buy_atr", 0.0) or 0.0)
+    )
+    eff_gap_sell = (
+        gap_slippage_sell_atr
+        if gap_slippage_sell_atr > 0.0
+        else float(getattr(preset, "adverse_gap_sell_atr", 0.0) or 0.0)
     )
 
     atr_pcts = [
@@ -491,7 +516,25 @@ def simulate_on_snapshots(
                     if (leg["runner"] or leg["partial"])
                     else ("BREAKEVEN_STOP" if leg["be"] else "STOP_LOSS")
                 )
-                _close_leg(leg, cur_sl, bar.epoch, reason, i)
+                sl_fill_px = cur_sl
+                if model_bar_gap_through:
+                    if d == Direction.BUY:
+                        if bar.open < cur_sl:
+                            sl_fill_px = bar.open
+                        elif bar.low < cur_sl and eff_gap_buy > 0.0:
+                            overshoot = cur_sl - bar.low
+                            sl_fill_px = cur_sl - min(overshoot, eff_gap_buy * leg["atr_entry"])
+                        if eff_stake_capped:
+                            sl_fill_px = max(sl_fill_px, entry - risk)
+                    else:
+                        if bar.open > cur_sl:
+                            sl_fill_px = bar.open
+                        elif bar.high > cur_sl and eff_gap_sell > 0.0:
+                            overshoot = bar.high - cur_sl
+                            sl_fill_px = cur_sl + min(overshoot, eff_gap_sell * leg["atr_entry"])
+                        if eff_stake_capped:
+                            sl_fill_px = min(sl_fill_px, entry + risk)
+                _close_leg(leg, sl_fill_px, bar.epoch, reason, i)
                 continue
             if tp_hit:
                 _close_leg(leg, tp, bar.epoch, "TAKE_PROFIT", i)
@@ -543,7 +586,8 @@ def simulate_on_snapshots(
             if tmode != TrailingMode.STATIC_MILESTONE and fav_r >= float(mgmt["trail_activation_r"]):
                 cand_sl: float | None = None
                 if tmode == TrailingMode.STEP_TRAIL:
-                    lock_r = math.floor(fav_r * 2.0) / 2.0 - 1.0
+                    step_r = max(0.1, float(mgmt.get("trail_step_r", 0.5)))
+                    lock_r = math.floor(fav_r / step_r) * step_r - 1.0
                     cand_sl = (entry + risk * lock_r) if d == Direction.BUY else (entry - risk * lock_r)
                 elif tmode == TrailingMode.ATR_CHANDELIER:
                     cur_atr = snap.atr if snap.atr > 0 else leg["atr_entry"]
@@ -849,6 +893,9 @@ def _build_summary(
         stacked_trade_count=stacked_trade_count,
         max_concurrent_risk_r=max_concurrent_risk_r,
         stagnation_exit_count=sum(1 for t in trades if t.exit_reason == "STAGNATION_EXIT"),
+        worst_trade_r=min(net_rs),
+        gross_win_r=gw,
+        gross_loss_r=gl,
     )
 
 
@@ -862,11 +909,19 @@ def simulate_symbol(
     spread_bps: float | None = None,
     commission_bps: float | None = None,
     slippage_bps: float | None = None,
+    gap_slippage_buy_atr: float = 0.0,
+    gap_slippage_sell_atr: float = 0.0,
+    model_bar_gap_through: bool = False,
+    use_stake_capped_sl: bool | None = None,
 ) -> SimulationSummary:
     snaps = AMTSv6Engine.evaluate_series(symbol, preset, candles)
     return simulate_on_snapshots(
         symbol, preset, candles, snaps, start_idx=start_idx, end_idx=end_idx,
         spread_bps=spread_bps, commission_bps=commission_bps, slippage_bps=slippage_bps,
+        gap_slippage_buy_atr=gap_slippage_buy_atr,
+        gap_slippage_sell_atr=gap_slippage_sell_atr,
+        model_bar_gap_through=model_bar_gap_through,
+        use_stake_capped_sl=use_stake_capped_sl,
     )
 
 

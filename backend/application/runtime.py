@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import time
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -86,6 +89,7 @@ class PirateRuntime:
             multiplier=settings.deriv.multiplier,
             multiplier_specs=self.multiplier_specs,
             live_executor=self.live_executor,
+            price_lookup=self._lookup_latest_price,
             on_event=self._on_position_event,
             on_position_closed_signal=self.signal_engine.mark_closed,
             on_signal_invalidated=self._on_signal_invalidated,
@@ -131,6 +135,13 @@ class PirateRuntime:
 
     def _on_live_tick(self, symbol: str, price: float, active_trail: float) -> None:
         self.position_mgr.push_tick(symbol, price, active_trail)
+
+    def _lookup_latest_price(self, symbol: str) -> tuple[float | None, float | None]:
+        px = self.market_pool.latest_prices.get(symbol)
+        eng = self.market_pool.engines.get(symbol)
+        snap = eng.latest_snapshot() if eng is not None else None
+        trail = snap.active_trail if snap is not None else None
+        return px, trail
 
     async def _on_closed_candle(self, symbol: str, candle: Candle, snap: IndicatorSnapshot) -> None:
         meta = self.market_pool.instruments.get(symbol)
@@ -238,8 +249,19 @@ class PirateRuntime:
                 self.notif_router.enqueue(build_market_condition_event(snap))
 
     async def _on_signal_created(self, sig: Signal) -> None:
+        preset = (
+            self.presets.resolve(sig.symbol)
+            if self.presets.has(sig.symbol.upper())
+            else self.presets.get(sig.preset_id)
+        )
+        tier = (
+            str(getattr(preset, "promotion_tier", "") or "").strip().upper()
+            or ("TIER_A" if preset.validation_status.value == "CONFIRMED" else "BASELINE")
+        )
+        cls_name = str(getattr(preset, "microstructure_class", "") or "-")
+        dir_rule = str(getattr(preset, "allowed_directions", "BOTH") or "BOTH")
         logger.info(
-            "[SIGNAL %s] %s %s @ %.5f | SL=%.5f | TP=%.5f | HTF=%s",
+            "[SIGNAL %s] %s %s @ %.5f | SL=%.5f | TP=%.5f | HTF=%s | Tier=%s | Class=%s | ATR=%.5f | CHOP=%.1f | ER=%.2f | Dir=%s | Cfg=%s",
             sig.signal_type.value,
             sig.direction.value,
             sig.symbol,
@@ -247,6 +269,13 @@ class PirateRuntime:
             sig.initial_stop_loss,
             sig.reference_take_profit,
             sig.htf_bias,
+            tier,
+            cls_name,
+            float(sig.atr_value or 0.0),
+            float(sig.chop_value or 0.0),
+            float(sig.er_value or 0.0),
+            dir_rule,
+            preset.config_version,
         )
 
     async def _on_signal_updated(self, sig: Signal) -> None:
@@ -291,6 +320,100 @@ class PirateRuntime:
             except TimeoutError:
                 pass
 
+    @staticmethod
+    def _process_rss_mb() -> str:
+        try:
+            import psutil
+
+            return f"{psutil.Process().memory_info().rss / (1024 * 1024):.1f}MB"
+        except Exception:
+            pass
+        try:
+            import resource
+
+            ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            # Linux reports KiB; macOS reports bytes
+            mb = (ru / 1024.0) if ru < 10_000_000 else (ru / (1024.0 * 1024.0))
+            return f"{mb:.1f}MB"
+        except Exception:
+            return "N/A"
+
+    def log_hourly_snapshot(self) -> str:
+        analytics = build_analytics_summary(self.repo)
+        live = analytics["live"]
+        paper = analytics["paper"]
+        feed = self.market_pool.health_dict()
+        now_ts = time.time()
+        closed_syms = sum(
+            1
+            for s in self.market_pool.shards
+            for until in getattr(s, "_closed_until", {}).values()
+            if until > now_ts
+        )
+        bal = self.live_executor.account_balance
+        bal_str = f"${bal:,.2f}" if bal is not None else "N/A"
+        rss_str = self._process_rss_mb()
+        line = (
+            "[HOURLY SNAPSHOT] Open=%d | DEMO(n=%d netR=%+.2fR usd=%+.2f pf=%.2f) | "
+            "SHADOW(n=%d netR=%+.2fR pf=%.2f) | Bal=%s | Feed=%d/%d sub=%d closed=%d ticks=%d | RSS=%s"
+            % (
+                analytics["open_count"],
+                live["total_trades"],
+                live["total_r"],
+                live["total_pnl_usd"],
+                live["profit_factor"],
+                paper["total_trades"],
+                paper["total_r"],
+                paper["profit_factor"],
+                bal_str,
+                feed["shards_connected"],
+                feed["shards_total"],
+                feed["symbols_subscribed"],
+                closed_syms,
+                feed["ticks_received"],
+                rss_str,
+            )
+        )
+        logger.info(line)
+        return line
+
+    def _log_startup_manifest(self, restored: int) -> None:
+        cm = getattr(self.presets, "config_manager", None)
+        profile = self.presets.active_config_version()
+        overrides = dict(cm.loaded_overrides) if cm is not None else {}
+        load_errs = len(cm.load_errors) if cm is not None else 0
+        tier_a = sum(1 for p in overrides.values() if p.promotion_tier == "TIER_A")
+        tier_b = sum(1 for p in overrides.values() if p.promotion_tier == "TIER_B")
+        tier_c = sum(1 for p in overrides.values() if p.promotion_tier == "TIER_C")
+        checksum = "none"
+        snap_path = Path(self.settings.symbol_profile_dir) / f"{profile}.json"
+        if snap_path.is_file():
+            try:
+                checksum = str(json.loads(snap_path.read_text(encoding="utf-8")).get("checksum") or "none")
+            except (OSError, json.JSONDecodeError):
+                checksum = "err"
+        logs_cfg = f"{self.settings.logging.text_log_path},{self.settings.logging.json_log_path}"
+        logger.info(
+            "[STARTUP] Profile=%s | Checksum=%s | Overrides=%d (A=%d B=%d C=%d) | LoadErrors=%d | Mode=%s | TierGate=%s | TierBLive=%s | BaseStake=$%.2f | MinRR=%.2f | Bridge=%s:%d | Restored=%d | DB=%s | Logs=%s",
+            profile,
+            checksum,
+            len(overrides),
+            tier_a,
+            tier_b,
+            tier_c,
+            load_errs,
+            self.settings.execution.mode.value,
+            self.settings.execution.trade_only_confirmed_v3,
+            self.settings.execution.execute_tier_b_live,
+            self.settings.execution.base_stake_usd,
+            self.settings.execution.min_multiplier_rr_ratio,
+            self.settings.bridge.host,
+            self.settings.bridge.port,
+            restored,
+            self.settings.storage.sqlite_path,
+            logs_cfg,
+        )
+
     async def _portfolio_digest_loop(self) -> None:
         interval = max(300, self.settings.notifications.portfolio_summary_interval_sec)
         while not self._stop_event.is_set():
@@ -299,6 +422,7 @@ class PirateRuntime:
                 return
             except TimeoutError:
                 pass
+            self.log_hourly_snapshot()
             summary = build_analytics_summary(self.repo)["combined"]
             evt = build_portfolio_summary_event(
                 {
@@ -342,7 +466,7 @@ class PirateRuntime:
             if self.notif_router._enabled.get(name, True) and p.is_configured()
         ]
         events = build_startup_verification_events(
-            active_profile=self.settings.active_profile or "validated_v3_gross",
+            active_profile=self.presets.active_config_version(),
             execution_mode=self.settings.execution.mode.value,
             symbols_count=len(self.market_pool.instruments),
             providers=configured,
@@ -418,6 +542,7 @@ class PirateRuntime:
             raise RuntimeError("Configuration validation failed: " + "; ".join(errors))
 
         restored = self.position_mgr.restore_open_positions()
+        self._log_startup_manifest(restored)
         self.record_event("INFO", "runtime", f"Pirate AMTS v6 robot started (restored {restored} open positions)")
         self.notif_router.start()
 

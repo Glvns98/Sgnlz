@@ -10,7 +10,7 @@ from backend.core.models import Position
 
 
 def test_preset_registry_provenance_and_resolution() -> None:
-    reg = PresetRegistry()
+    reg = PresetRegistry(profile_dir=None)
 
     gold = reg.resolve("frxXAUUSD")
     assert gold.preset_id == "metals_xauusd"
@@ -144,4 +144,30 @@ def test_active_profile_pin_and_market_pool_binds_symbol_tweaks() -> None:
     assert pool.engines["CRASH900"].preset.atr_mult == pytest.approx(2.2)
     assert pool.engines["WLDUSD"].preset.ma_mode == BaselineMode.SUPERSMOOTHER
     assert pool.engines["WLDUSD"].preset.ma_len == 26
+
+
+def test_active_v4_net_profile_loads_all_tiers_and_keeps_v3_pin_intact() -> None:
+    v4 = PresetRegistry(profile_dir="config/symbol_profiles")
+    assert v4.active_config_version() == "validated_v4_net"
+    assert v4.config_manager is not None
+    assert len(v4.config_manager.loaded_overrides) == 94
+    assert v4.config_manager.load_errors == []
+
+    tiers: dict[str, int] = {}
+    for p in v4.config_manager.loaded_overrides.values():
+        tiers[p.promotion_tier] = tiers.get(p.promotion_tier, 0) + 1
+    assert tiers.get("TIER_A", 0) == 11
+    assert tiers.get("TIER_B", 0) == 12
+    assert tiers.get("TIER_C", 0) == 71
+
+    # Market-physics symmetry: every non-CRASH_BOOM override must allow BOTH directions
+    for sym, p in v4.config_manager.loaded_overrides.items():
+        if p.microstructure_class != "CRASH_BOOM":
+            assert p.allowed_directions == "BOTH", f"{sym} ({p.microstructure_class}) has {p.allowed_directions}"
+
+    # Confirm validated_v3_gross snapshot pin remains intact
+    v3 = PresetRegistry(profile_dir="config/symbol_profiles", active_profile="validated_v3_gross")
+    assert v3.active_config_version() == "validated_v3_gross"
+    assert v3.config_manager is not None
+    assert len(v3.config_manager.loaded_overrides) == 20
 

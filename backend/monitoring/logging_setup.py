@@ -53,7 +53,7 @@ class JsonLogFormatter(logging.Formatter):
 
 class ConsoleLogFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
-        ts = datetime.fromtimestamp(record.created, tz=UTC).strftime("%H:%M:%S")
+        ts = datetime.fromtimestamp(record.created, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
         cid = correlation_id_var.get()
         msg = redact_secrets(record.getMessage())
         return f"{ts} | {record.levelname:<7} | {record.name:<28} | {cid:<10} | {msg}"
@@ -82,7 +82,7 @@ def configure_logging(
             p = Path(path_str)
             p.parent.mkdir(parents=True, exist_ok=True)
             fh = RotatingFileHandler(
-                p, maxBytes=5 * 1024 * 1024, backupCount=2, encoding="utf-8"
+                p, maxBytes=10 * 1024 * 1024, backupCount=3, encoding="utf-8"
             )
             fh.setFormatter(fmt)
             fh.addFilter(redact_filter)

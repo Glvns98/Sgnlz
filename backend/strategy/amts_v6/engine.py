@@ -52,6 +52,7 @@ class AMTSv6Engine:
             session_str=preset.session_windows,
             tz_name=preset.session_tz,
             enabled=preset.use_session,
+            allow_weekends=preset.allow_weekends,
         )
         self._vwap_tz = ZoneInfo(preset.session_tz if preset.use_session else "UTC")
 
@@ -149,6 +150,7 @@ class AMTSv6Engine:
                 session_str=preset.session_windows,
                 tz_name=preset.session_tz,
                 enabled=preset.use_session,
+                allow_weekends=preset.allow_weekends,
             )
             self._vwap_tz = ZoneInfo(preset.session_tz if preset.use_session else "UTC")
             self._closes_ring = deque(maxlen=max(preset.ma_len + 5, 10))
@@ -453,16 +455,19 @@ class AMTSv6Engine:
                 candle.high >= baseline - p.pb_touch_atr * atr_val and candle.high < final_upper
             )
 
+            allow_buy = p.allowed_directions in ("BOTH", "BUY_ONLY")
+            allow_sell = p.allowed_directions in ("BOTH", "SELL_ONLY")
+
             long_gates = (
                 (htf_bull and vwap_bull and is_trending and in_session and vol_pass)
                 if p.enforce_all_layers
                 else True
-            )
+            ) and allow_buy
             short_gates = (
                 (htf_bear and vwap_bear and is_trending and in_session and vol_pass)
                 if p.enforce_all_layers
                 else True
-            )
+            ) and allow_sell
 
             flip_long_raw = p.show_flips and trend_flipped_long and long_gates
             flip_short_raw = p.show_flips and trend_flipped_short and short_gates
@@ -641,6 +646,7 @@ class AMTSv6Engine:
             session_str=preset.session_windows,
             tz_name=preset.session_tz,
             enabled=preset.use_session,
+            allow_weekends=preset.allow_weekends,
         )
 
         # Build causal HTF stream aligned strictly to bar_epoch (O(1) incremental EMA matching _ingest_htf_confirmed)
@@ -749,8 +755,18 @@ class AMTSv6Engine:
             sig_reason = ""
 
             if ready and step is not None and atr_val is not None and atr_val > 0.0:
-                long_gates = (htf_bull and vwap_bull and is_trending and in_session and vol_pass) if preset.enforce_all_layers else True
-                short_gates = (htf_bear and vwap_bear and is_trending and in_session and vol_pass) if preset.enforce_all_layers else True
+                allow_buy = preset.allowed_directions in ("BOTH", "BUY_ONLY")
+                allow_sell = preset.allowed_directions in ("BOTH", "SELL_ONLY")
+                long_gates = (
+                    (htf_bull and vwap_bull and is_trending and in_session and vol_pass)
+                    if preset.enforce_all_layers
+                    else True
+                ) and allow_buy
+                short_gates = (
+                    (htf_bear and vwap_bear and is_trending and in_session and vol_pass)
+                    if preset.enforce_all_layers
+                    else True
+                ) and allow_sell
                 flip_long_raw = preset.show_flips and step.trend_dir == 1 and step.prev_trend_dir == -1 and long_gates
                 flip_short_raw = preset.show_flips and step.trend_dir == -1 and step.prev_trend_dir == 1 and short_gates
                 pb_long_raw = (

@@ -6,9 +6,12 @@ import asyncio
 import json
 import logging
 import math
+import random
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import aiohttp
@@ -21,6 +24,25 @@ from backend.market_data.discovery import discover_deriv_symbols
 from backend.strategy.amts_v6.engine import AMTSv6Engine
 
 logger = logging.getLogger(__name__)
+
+_MARKET_REOPEN_RE = re.compile(
+    r"Market will open at\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})",
+    re.IGNORECASE,
+)
+
+
+def parse_market_reopen_epoch(err_msg: str) -> float | None:
+    """Parse Deriv's 'Market will open at YYYY-MM-DD HH:MM:SS' timestamp as UTC epoch."""
+    if not err_msg:
+        return None
+    m = _MARKET_REOPEN_RE.search(err_msg)
+    if not m:
+        return None
+    try:
+        dt = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+        return dt.timestamp()
+    except ValueError:
+        return None
 
 OnClosedCandleFn = Callable[[str, Candle, IndicatorSnapshot], Awaitable[None]]
 OnTickFn = Callable[[str, float, float], None]
@@ -40,6 +62,8 @@ class DerivShardWorker:
         self._req_id: int = shard_id * 100_000 + 1
         self._seeding_symbols: set[str] = set()
         self._subscribed_symbols: set[str] = set()
+        self._closed_until: dict[str, float] = {}
+        self._closed_backoff: dict[str, float] = {}
         self._early_ohlc_buffer: dict[str, list[dict[str, Any]]] = {}
         self.connected: bool = False
         self.subscribed_count: int = 0
@@ -96,6 +120,8 @@ class DerivShardWorker:
                             for sym in list(self.symbols):
                                 if self.pool.stop_flag or ws.closed:
                                     break
+                                if time.time() < self._closed_until.get(sym, 0.0):
+                                    continue
                                 await self._subscribe_symbol(sym)
                             logger.info(
                                 "[Shard #%d] Streaming %d/%d symbols",
@@ -159,7 +185,29 @@ class DerivShardWorker:
                 timeout=15.0,
             )
             if "error" in resp:
-                logger.warning("[Shard #%d] Skip %s: %s", self.shard_id, symbol, resp["error"].get("message"))
+                err_msg = str(resp["error"].get("message") or "")
+                err_l = err_msg.lower()
+                if "presently closed" in err_l or "market is closed" in err_l:
+                    now = time.time()
+                    reopen_epoch = parse_market_reopen_epoch(err_msg)
+                    jitter = random.uniform(5.0, 20.0)
+                    if reopen_epoch is not None and reopen_epoch > now:
+                        wait_until = min(reopen_epoch, now + 7.0 * 86400.0) + jitter
+                    else:
+                        prev_bo = self._closed_backoff.get(symbol, 0.0)
+                        bo = 600.0 if prev_bo <= 0.0 else min(prev_bo * 2.0, 3600.0)
+                        self._closed_backoff[symbol] = bo
+                        wait_until = now + bo + jitter
+                    self._closed_until[symbol] = wait_until
+                    reopen_lbl = datetime.fromtimestamp(wait_until, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
+                    logger.info(
+                        "[Shard #%d] Market closed for %s; deferring re-subscribe until %s UTC",
+                        self.shard_id,
+                        symbol,
+                        reopen_lbl,
+                    )
+                else:
+                    logger.warning("[Shard #%d] Skip %s: %s", self.shard_id, symbol, err_msg)
                 return
             raw_candles = resp.get("candles", [])
             if not isinstance(raw_candles, list) or len(raw_candles) < 5:
@@ -174,13 +222,19 @@ class DerivShardWorker:
                 if eng.latest_snapshot() is None:
                     eng.load_history(confirmed)
                 else:
-                    # Feed any bars missed while disconnected
+                    # Feed any bars missed while disconnected so indicators & stagnation counters stay synced
                     for bar in confirmed:
                         snap = eng.on_closed_candle(bar)
-                        if snap is not None and snap.signal_direction is not None:
+                        if snap is not None:
                             await self.pool._dispatch_closed(symbol, bar, snap)
                 if builder.last_price is not None:
                     self.pool.latest_prices[symbol] = builder.last_price
+                    if self.pool.on_tick:
+                        snap_now = eng.latest_snapshot()
+                        trail = snap_now.active_trail if snap_now is not None else builder.last_price
+                        self.pool.on_tick(symbol, builder.last_price, trail)
+                self._closed_until.pop(symbol, None)
+                self._closed_backoff.pop(symbol, None)
                 self._subscribed_symbols.add(symbol)
                 self.subscribed_count = len(self._subscribed_symbols)
         except Exception as exc:
@@ -196,18 +250,24 @@ class DerivShardWorker:
         interval = max(1.0, float(self.cfg.resubscribe_interval_sec))
         while not self.pool.stop_flag and not ws.closed:
             await asyncio.sleep(interval)
-            missing = [s for s in list(self.symbols) if s not in self._subscribed_symbols]
-            if not missing:
+            now = time.time()
+            eligible = [
+                s
+                for s in list(self.symbols)
+                if s not in self._subscribed_symbols and now >= self._closed_until.get(s, 0.0)
+            ]
+            if not eligible:
                 continue
-            for sym in missing:
+            for sym in eligible:
                 if self.pool.stop_flag or ws.closed:
                     break
                 await self._subscribe_symbol(sym)
             logger.info(
-                "[Shard #%d] Re-subscribe sweep complete (%d/%d active)",
+                "[Shard #%d] Re-subscribe sweep complete (%d/%d active, %d deferred closed)",
                 self.shard_id,
                 self.subscribed_count,
                 len(self.symbols),
+                sum(1 for s in self.symbols if time.time() < self._closed_until.get(s, 0.0)),
             )
 
     async def _ping_loop(self, ws: aiohttp.ClientWebSocketResponse) -> None:
@@ -244,12 +304,14 @@ class DerivShardWorker:
                 break
 
     def status_dict(self) -> dict[str, Any]:
-        age = max(0.0, time.time() - self.last_message_ts) if self.last_message_ts else None
+        now = time.time()
+        age = max(0.0, now - self.last_message_ts) if self.last_message_ts else None
         return {
             "shard_id": self.shard_id,
             "connected": self.connected,
             "symbols_assigned": len(self.symbols),
             "symbols_subscribed": self.subscribed_count,
+            "symbols_market_closed": sum(1 for s in self.symbols if now < self._closed_until.get(s, 0.0)),
             "last_message_age_sec": round(age, 1) if age is not None else None,
             "reconnect_count": self.reconnect_count,
             "last_error": self.last_error,

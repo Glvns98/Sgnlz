@@ -112,15 +112,18 @@ def _resolve_transitive_pkg_size_mb(req_file: Path) -> tuple[float, list[tuple[s
 def audit_disk_footprint() -> dict[str, Any]:
     bundle_items = [
         ("main.py", ROOT / "main.py", set()),
+        ("requirements.txt", ROOT / "requirements.txt", set()),
         ("requirements.wispbyte.txt", ROOT / "requirements.wispbyte.txt", set()),
         ("backend/ (excl. research & __pycache__)", ROOT / "backend", {"research", "__pycache__"}),
         ("config/settings.yaml", ROOT / "config" / "settings.yaml", set()),
+        ("config/symbol_profiles.json", ROOT / "config" / "symbol_profiles.json", set()),
         ("config/symbol_profiles/active.json", ROOT / "config" / "symbol_profiles" / "active.json", set()),
         ("config/symbol_profiles/baseline_v1.json", ROOT / "config" / "symbol_profiles" / "baseline_v1.json", set()),
+        ("config/symbol_profiles/validated_v4_net.json", ROOT / "config" / "symbol_profiles" / "validated_v4_net.json", set()),
         ("config/symbol_profiles/validated_v3_gross.json", ROOT / "config" / "symbol_profiles" / "validated_v3_gross.json", set()),
         ("config/symbol_profiles/multiplier_specs.json", ROOT / "config" / "symbol_profiles" / "multiplier_specs.json", set()),
         ("bot/Pirate/amts_v6_multi_trades.db", ROOT / "bot" / "Pirate" / "amts_v6_multi_trades.db", set()),
-        ("secrets/gchat-service-account.json", ROOT / "secrets" / "gchat-service-account.json", set()),
+        ("scripts/wispbyte_preflight.py", ROOT / "scripts" / "wispbyte_preflight.py", set()),
     ]
     breakdown: list[dict[str, Any]] = []
     upload_bytes = 0
@@ -159,11 +162,11 @@ async def run_live_deriv_benchmark(feed_seconds: int = 30) -> dict[str, Any]:
             shutil.copy2(live_db, db_copy)
 
         settings = load_settings()
-        settings.active_profile = "validated_v3_gross"
+        settings.active_profile = "validated_v4_net"
         settings.symbol_profile_dir = "config/symbol_profiles"
         settings.storage.sqlite_path = str(db_copy)
         settings.storage.backup_dir = str(tmp / "backups")
-        settings.deriv.ws_pool_size = 3
+        settings.deriv.ws_pool_size = 5
         settings.deriv.history_bars = 600
         settings.deriv.engine_max_candles = 300
         settings.deriv.engine_max_htf_candles = 120
@@ -191,7 +194,11 @@ async def run_live_deriv_benchmark(feed_seconds: int = 30) -> dict[str, Any]:
             bars_closed = pool.bars_closed
             shards = [s.status_dict() for s in pool.shards]
             active_ver = rt.presets.active_config_version()
-            override_cnt = len(rt.presets.config_manager.loaded_overrides) if rt.presets.config_manager else 0
+            overrides = rt.presets.config_manager.loaded_overrides if rt.presets.config_manager else {}
+            override_cnt = len(overrides)
+            tier_a_cnt = sum(1 for p in overrides.values() if p.promotion_tier == "TIER_A")
+            tier_b_cnt = sum(1 for p in overrides.values() if p.promotion_tier == "TIER_B")
+            tier_c_cnt = sum(1 for p in overrides.values() if p.promotion_tier == "TIER_C")
             crash900_mult = pool.engines["CRASH900"].preset.atr_mult if "CRASH900" in pool.engines else None
             wldusd_mode = pool.engines["WLDUSD"].preset.ma_mode.value if "WLDUSD" in pool.engines else None
             max_buf = max((len(e.candles) for e in pool.engines.values()), default=0)
@@ -200,6 +207,7 @@ async def run_live_deriv_benchmark(feed_seconds: int = 30) -> dict[str, Any]:
         except Exception as exc:
             uncaught.append(f"{type(exc).__name__}: {exc}")
             discovered = subscribed = ticks_rx = bars_closed = override_cnt = max_buf = 0
+            tier_a_cnt = tier_b_cnt = tier_c_cnt = 0
             shards = []
             active_ver = "error"
             crash900_mult = None
@@ -226,6 +234,7 @@ async def run_live_deriv_benchmark(feed_seconds: int = 30) -> dict[str, Any]:
         "bars_closed": bars_closed,
         "active_profile": active_ver,
         "confirmed_overrides": override_cnt,
+        "tier_counts": {"TIER_A": tier_a_cnt, "TIER_B": tier_b_cnt, "TIER_C": tier_c_cnt},
         "crash900_engine_atr_mult": crash900_mult,
         "wldusd_engine_ma_mode": wldusd_mode,
         "max_engine_candle_buffer": max_buf,
@@ -254,7 +263,7 @@ def _build_verification_events() -> list[tuple[str, NotificationEvent]]:
         "direction": "BUY",
         "signal_type": "PB",
         "preset_id": "crash_boom",
-        "config_version": "validated_v3_gross",
+        "config_version": "validated_v4_net",
         "decimals": 2,
         "is_live": False,
         "execution_mode": "SIGNAL_AND_PAPER",
@@ -596,8 +605,8 @@ def write_deployment_report(results: dict[str, Any], out_path: Path) -> None:
         "",
         f"**Generated:** {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')}  ",
         "**Target:** Wispbyte Free Tier (`FREE-EU-RO-25` · `35% CPU` · `512 MB RAM` · `1 GB Disk`)  ",
-        "**Active Profile:** `validated_v3_gross` (20 OOS-confirmed overrides; zero-cost MT5 signal-pure)  ",
-        "**Role:** Autonomous headless **market analysis & signal generation robot** (signals copied externally to MT5).",
+        "**Active Profile:** `validated_v4_net` (94 independent symbol profiles: 11 `TIER_A` live DEMO + 83 `TIER_B`/`TIER_C` shadow)  ",
+        "**Role:** Autonomous headless **split-mode Deriv Multiplier robot** (`DERIV_MULTIPLIER_DEMO` on `TIER_A`; `SIGNAL_AND_PAPER` shadow on `TIER_B`/`TIER_C`).",
         "",
         "## 1. Resource & Disk Footprint Audit",
         "",
@@ -651,10 +660,13 @@ def write_deployment_report(results: dict[str, Any], out_path: Path) -> None:
         "- `backend/` *(exclude `backend/research/` and `__pycache__/`)*",
         "- `config/settings.yaml`",
         "- `config/symbol_profiles/active.json`",
+        "- `config/symbol_profiles.json`",
         "- `config/symbol_profiles/baseline_v1.json`",
+        "- `config/symbol_profiles/validated_v4_net.json`",
         "- `config/symbol_profiles/validated_v3_gross.json`",
-        "- `bot/Pirate/amts_v6_multi_trades.db` *(preserves all 66 legacy trade rows)*",
-        "- `secrets/gchat-service-account.json` *(or pass via `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON` env var)*",
+        "- `config/symbol_profiles/multiplier_specs.json`",
+        "- `bot/Pirate/amts_v6_multi_trades.db` *(preserves historical trade rows)*",
+        "- `.env` *(uploaded separately; contains Base64 `GOOGLE_CHAT_SERVICE_ACCOUNT_JSON` so `secrets/` is not required)*",
         "",
         "### Startup Command (Wispbyte Panel)",
         "```bash",
@@ -665,11 +677,14 @@ def write_deployment_report(results: dict[str, Any], out_path: Path) -> None:
         "### Key Environment Variables (Wispbyte Startup Tab)",
         "Copy from `.env.example` — mandatory production settings:",
         "- `APP_ENV=production`",
-        "- `ACTIVE_PROFILE=validated_v3_gross`",
+        "- `ACTIVE_PROFILE=validated_v4_net`",
+        "- `SYMBOL_PROFILE_DIR=config/symbol_profiles`",
         "- `ENABLE_INTERACTIVE_CLI=false`",
         "- `DERIV_WS_PUBLIC_URL=wss://api.derivws.com/trading/v1/options/ws/public`",
-        "- `WS_POOL_SIZE=3`, `HISTORY_BARS=600`, `ENGINE_MAX_CANDLES=300`, `ENGINE_MAX_HTF_CANDLES=120`",
-        "- `EXECUTION_MODE=SIGNAL_AND_PAPER`, `LIVE_EXECUTION_AUTHORIZED=false`",
+        "- `WS_POOL_SIZE=5`, `HISTORY_BARS=600`, `ENGINE_MAX_CANDLES=300`, `ENGINE_MAX_HTF_CANDLES=120`",
+        "- `TRADING_MODE=DEMO`, `EXECUTION_MODE=DERIV_MULTIPLIER_DEMO`, `LIVE_EXECUTION_AUTHORIZED=false`",
+        "- `TRADE_ONLY_CONFIRMED_V3=true`, `EXECUTE_TIER_B_LIVE=false`, `MIN_MULTIPLIER_RR_RATIO=1.0`",
+        "- `BRIDGE_HOST=127.0.0.1` *(leave `BRIDGE_PORT` unset so Wispbyte `SERVER_PORT` binds automatically)*",
         "- `MIN_SLACK_PRIORITY=NORMAL`, `MIN_GCHAT_PRIORITY=NORMAL`, `MIN_REDDIT_PRIORITY=NORMAL`",
         "- Provider secrets: `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_DEFAULT_CHANNEL_ID` (or `DISCORD_WEBHOOK`), `SLACK_BOT_TOKEN`, `SLACK_CHANNEL`, `GOOGLE_CHAT_SPACE` + `GOOGLE_CHAT_SERVICE_ACCOUNT_FILE` (or `_JSON`), optional `REDDIT_*`.",
         "",
@@ -695,7 +710,7 @@ async def main() -> None:
         results["footprint"] = audit_disk_footprint()
         print(f"   Upload: {results['footprint']['upload_bundle_mb']} MB | Deps: {results['footprint']['installed_deps_mb']} MB | Est Total: {results['footprint']['estimated_total_mb']} MB / 1024 MB")
 
-        print(f"2) Running live Deriv WS benchmark ({args.feed_seconds}s headless, validated_v3_gross)...")
+        print(f"2) Running live Deriv WS benchmark ({args.feed_seconds}s headless, validated_v4_net)...")
         results["benchmark"] = await run_live_deriv_benchmark(feed_seconds=args.feed_seconds)
         bm = results["benchmark"]
         print(
